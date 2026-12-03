@@ -231,26 +231,65 @@
       <div><div class="lbl">Follow-up</div><div>${esc(fmtDate(l.follow_up_date))} · ${esc(l.follow_up_action)}</div></div>
       <div><div class="lbl">Notes</div><div>${esc(l.notes || "—")}</div></div></div>`;
 
+  const fieldLabel = { follow_up_date: "Follow-up", follow_up_action: "Next step", amount_rupees: "Amount", product: "Product", status: "Status" };
+  const fmtVal = (k, v) => k === "amount_rupees" ? (v ? rupees(v) : "—") : k === "follow_up_date" ? fmtDate(v) : (v || "—");
+
+  function activityList(lead) {
+    const items = (lead.activity || []).slice(-6).reverse();
+    if (!items.length) return "";
+    return `<div><div class="lbl">Follow-up log</div><ul class="activity">${items.map((a) => {
+      const ch = Object.entries(a.changes || {}).map(([k, [o, n]]) => `${fieldLabel[k] || k}: ${esc(fmtVal(k, o))} → ${esc(fmtVal(k, n))}`).join(" · ");
+      const what = a.type === "created" ? "Lead created" : ch || "Note";
+      return `<li><span class="fu-date">${esc(String(a.at).slice(0, 16).replace("T", " "))}</span> ${what}${a.note ? ` — <em>${esc(a.note)}</em>` : ""}</li>`;
+    }).join("")}</ul></div>`;
+  }
+
+  function leadChoices(r, title) {
+    addCard(`<div class="card-head"><span class="card-title">${title}</span><span class="badge warn">Your choice</span></div>
+      <ul class="pitch">${(r.leads || []).map((l) => `<li><strong>${esc(l.lead_id)}</strong> · ${esc(l.client_name)} · ${esc(l.product)}${esc(leadAmount(l))} · ${esc(fmtDate(l.follow_up_date))}</li>`).join("")}</ul>`);
+  }
+
   function draftCard(r) {
     if (r.error) { addCard(`<div class="card-title">Lead not prepared</div><div class="meta">${esc(r.error)}</div>`); return; }
-    addCard(`<div class="card-head"><span class="card-title">New lead</span><span class="badge warn" data-state>Awaiting your “yes”</span></div>
-      ${leadFields(r.lead)}<div class="meta">Draft ${esc(r.draft_id)} · nothing is saved until you confirm by voice</div>`);
+    if (r.status === "existing_lead_found") { leadChoices(r, "Client already has an open lead: update it or create new?"); return; }
+    if (r.status === "choose_lead") { leadChoices(r, "Which lead?"); return; }
+    if (r.kind === "update") {
+      const rows = Object.entries(r.changes || {}).map(([k, [o, n]]) =>
+        `<tr><td>${esc(fieldLabel[k] || k)}</td><td>${esc(fmtVal(k, o))}</td><td><strong>${esc(fmtVal(k, n))}</strong></td></tr>`).join("");
+      addCard(`<div class="card-head"><span class="card-title">Update ${esc(r.lead_id)} · ${esc(r.lead.client_name)}</span><span class="badge warn" data-state>Awaiting your “yes”</span></div>
+        <div class="meta">${esc(r.lead.product)}${esc(leadAmount(r.lead))}</div>
+        ${rows ? `<div class="tbl"><table><thead><tr><th>Field</th><th>Was</th><th>Now</th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
+        ${r.note ? `<div><div class="lbl">Follow-up note</div><div>${esc(r.note)}</div></div>` : ""}
+        <div class="meta">Draft ${esc(r.draft_id)} · nothing is saved until you confirm by voice</div>`);
+    } else {
+      addCard(`<div class="card-head"><span class="card-title">New lead</span><span class="badge warn" data-state>Awaiting your “yes”</span></div>
+        ${leadFields(r.lead)}<div class="meta">Draft ${esc(r.draft_id)} · nothing is saved until you confirm by voice</div>`);
+    }
     draftCards[r.draft_id] = cards.firstElementChild;
   }
 
   function savedCard(r) {
     if (r.error) { addCard(`<div class="card-title">Lead not saved</div><div class="meta">${esc(r.error)}</div>`); return; }
     const card = draftCards[r.draft_id];
+    const verb = r.kind === "update" ? "Updated" : "Saved";
     if (card) {   // turn the pending draft into the saved record
       const b = card.querySelector("[data-state]");
-      b.className = "badge official"; b.textContent = `Saved · ${r.lead_id}`;
-      card.querySelector(".meta").textContent = `Saved to ${r.store} at ${new Date().toLocaleTimeString("en-IN")}`;
+      b.className = "badge official"; b.textContent = `${verb} · ${r.lead_id}`;
+      const metas = card.querySelectorAll(".meta"); metas[metas.length - 1].textContent = `${verb} in ${r.store} at ${new Date().toLocaleTimeString("en-IN")}`;
+      card.insertAdjacentHTML("beforeend", activityList(r.lead));
       delete draftCards[r.draft_id];
     } else {
-      addCard(`<div class="card-head"><span class="card-title">Lead saved</span><span class="badge official">${esc(r.lead_id)}</span></div>
-        ${leadFields(r.lead)}<div class="meta">Saved to ${esc(r.store)}</div>`);
+      addCard(`<div class="card-head"><span class="card-title">Lead ${verb.toLowerCase()}</span><span class="badge official">${esc(r.lead_id)}</span></div>
+        ${leadFields(r.lead)}${activityList(r.lead)}<div class="meta">${verb} in ${esc(r.store)}</div>`);
     }
     renderFollowups(r.upcoming, r.store);
+  }
+
+  function leadHistoryCard(r) {
+    if (r.error) { addCard(`<div class="card-title">Lead history</div><div class="meta">${esc(r.error)}</div>`); return; }
+    (r.leads || []).slice(0, 2).forEach((l) => addCard(
+      `<div class="card-head"><span class="card-title">${esc(l.client_name)} · ${esc(l.product)}</span><span class="badge ${l.status === "open" ? "warn" : "official"}">${esc(l.lead_id)} · ${esc(l.status || "open")}</span></div>
+       ${leadFields(l)}${activityList(l)}`));
   }
 
   loadFollowups();
@@ -335,7 +374,9 @@
             : m.name === "compare_with_competitors" ? `Comparing “${a.competitor_product || a.product || ""}” with ${a.banks || "SBI, HDFC, ICICI, Axis, PNB"} (live web)…`
             : m.name === "lookup_competitor" ? `Looking up ${a.bank || "bank"}: “${a.question || ""}” (live web)…`
             : m.name === "create_lead" ? `Preparing lead for ${a.client_name || "client"}…`
-            : m.name === "confirm_lead" ? "Saving lead…"
+            : m.name === "update_lead" ? `Preparing update for ${a.client_name || a.lead_id || "lead"}…`
+            : m.name === "confirm_lead" ? "Saving…"
+            : m.name === "get_lead" ? `Opening ${a.client_name || a.lead_id || "lead"}'s history…`
             : m.name === "list_upcoming_followups" ? "Checking follow-ups…"
             : m.name === "end_session" ? "Ending session…"
             : `Running ${m.name}…`);
@@ -348,7 +389,9 @@
           else if (m.name === "compare_with_competitors") compareCard(m.result || {});
           else if (m.name === "lookup_competitor") lookupCard(m.result || {});
           else if (m.name === "create_lead") draftCard(m.result || {});
+          else if (m.name === "update_lead") draftCard(m.result || {});
           else if (m.name === "confirm_lead") savedCard(m.result || {});
+          else if (m.name === "get_lead") leadHistoryCard(m.result || {});
           else if (m.name === "list_upcoming_followups") renderFollowups((m.result || {}).followups, (m.result || {}).store);
         } else if (m.type === "error") { addLine("tool", "Error: " + m.message); setStatus("Error", "error"); }
       };

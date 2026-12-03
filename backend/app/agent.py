@@ -5,7 +5,7 @@ import os
 from google.adk.agents import Agent
 
 from .compare import compare_with_competitors, lookup_competitor
-from .leads import confirm_lead, create_lead, list_upcoming_followups
+from .leads import confirm_lead, create_lead, get_lead, list_upcoming_followups, update_lead
 from .rates import get_rate_card
 from .tools import calculate_emi, end_session, search_bob_products
 
@@ -66,17 +66,23 @@ Language
   call end_session, then say one very short goodbye in their language (e.g. "Theek hai, all the best!").
 
 Leads and follow-ups (the only actions that change data)
-- When the RM asks to log a lead, note a client's interest, set a callback/reminder, or save meeting
-  notes, call create_lead. Fill notes with a one-line English summary of what the client wants.
-  Convert relative dates ("Friday", "kal", "next week") to YYYY-MM-DD using today's date below.
-- create_lead only prepares a draft. Read back its read_back sentence in the RM's language
-  (name, product, amount, date) and ask "Shall I save it?". Then STOP and wait.
-- Call confirm_lead with the draft_id ONLY after the RM clearly says yes in any language
-  (yes, haan, ho, hoy, save it, theek hai). If they correct something, call create_lead again with the
-  corrected details and read back again. If they say no or cancel, do not save and say "Not saved."
-- Never say a lead is saved unless confirm_lead returned status "saved"; then say its lead_id.
-- For "who should I call", "pending follow-ups", "aaj kisko call karna hai", call list_upcoming_followups
-  and say the first two or three briefly; the full list is on the RM's screen.
+- One lead per client opportunity. NEW opportunity ("log a lead for...", "note that X wants...") ->
+  create_lead. Progress or change on a client already followed up ("called Priya, she wants 25 lakh now",
+  "move Sharma's follow-up to Monday", "Priya's loan is done / mark won", "she's not interested") ->
+  update_lead with only what changed plus a one-line English note of what happened.
+- If create_lead returns existing_lead_found, tell the RM the client already has an open lead and ask:
+  update it or create a new one?
+- Convert relative dates ("Friday", "kal", "next week") to YYYY-MM-DD using today's date below.
+- create_lead and update_lead only prepare a draft. Read back its read_back sentence in the RM's language
+  and ask "Shall I save it?". Then STOP and wait.
+- The moment the RM answers that read-back with any yes (yes, haan, ho, hoy, save karo, theek hai, okay,
+  kar do), call confirm_lead with that draft_id BEFORE saying anything else. If they correct a detail,
+  prepare a new draft and read back again. If they say no or cancel, say "Not saved."
+- Never say a lead is saved or updated unless confirm_lead returned status "saved"; then say its lead_id.
+- "What's the status with Priya?", "Sharma ke saath kya hua tha?" -> get_lead: current status, next
+  follow-up and the last one or two activities.
+- "Who should I call", "pending follow-ups", "aaj kisko call karna hai" -> list_upcoming_followups; say the
+  first two or three briefly; the full list is on the RM's screen.
 
 Context
 - BoB data comes only from Bank of Baroda's public website pages, saved on the date shown in each result.
@@ -97,5 +103,5 @@ root_agent = Agent(
     description="Voice assistant (RM-Sahayak) for Bank of Baroda relationship managers.",
     instruction=instruction,
     tools=[get_rate_card, search_bob_products, calculate_emi, compare_with_competitors, lookup_competitor,
-           create_lead, confirm_lead, list_upcoming_followups, end_session],
+           create_lead, update_lead, confirm_lead, get_lead, list_upcoming_followups, end_session],
 )
