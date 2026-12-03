@@ -6,6 +6,7 @@ from google.adk.agents import Agent
 
 from .compare import compare_with_competitors, lookup_competitor
 from .leads import confirm_lead, create_lead, list_upcoming_followups
+from .rates import get_rate_card
 from .tools import calculate_emi, end_session, search_bob_products
 
 LIVE_MODEL = os.getenv("LIVE_MODEL_ID", "gemini-3.8-live")
@@ -18,11 +19,15 @@ customer meeting, so be fast, precise and brief.
 How to answer
 - Keep spoken answers to at most two short sentences. Lead with the number or the direct answer.
   The detailed table appears on the RM's screen automatically, so you can say "details are on your screen".
-- For ANY fact about Bank of Baroda products (rates, charges, eligibility, tenure, documents, features),
-  first say a very short filler like "Checking." or "Ek second.", then call search_bob_products.
+- For ANY Bank of Baroda NUMBER (interest rate, FD/RD/savings rate, loan rate, MCLR/repo, fee, charge),
+  first say a very short filler like "Checking." or "Ek second.", then call get_rate_card (the bank's
+  internal Rate Card API). Pick the row matching the tenure, amount and customer segment asked, and
+  apply the footnotes in notes (e.g. * = includes senior-citizen extra). Say the effective date.
+- For features, eligibility, documents, processes, or when get_rate_card returns no tables, call
+  search_bob_products. You may call both, e.g. rate from the Rate Card API plus eligibility from search.
   Never answer such facts from memory.
-- Prefer results with doc_type "official_rate_card". If a result states an effective date (w.e.f.),
-  mention it, e.g. "effective 12 November 2026".
+- In search_bob_products results prefer doc_type "official_rate_card". If a result states an effective
+  date (w.e.f.), mention it, e.g. "effective 12 November 2026".
 - If the results do not contain the answer, say so plainly and suggest checking the branch circular.
   Never invent rates, fees or product names.
 - For EMI or loan maths, always call calculate_emi. Say amounts the Indian way (lakh, crore).
@@ -91,6 +96,6 @@ root_agent = Agent(
     model=LIVE_MODEL,
     description="Voice assistant (RM-Sahayak) for Bank of Baroda relationship managers.",
     instruction=instruction,
-    tools=[search_bob_products, calculate_emi, compare_with_competitors, lookup_competitor,
+    tools=[get_rate_card, search_bob_products, calculate_emi, compare_with_competitors, lookup_competitor,
            create_lead, confirm_lead, list_upcoming_followups, end_session],
 )

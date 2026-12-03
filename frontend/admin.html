@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RM-Sahayak · Rate Card admin</title>
+<link rel="stylesheet" href="/static/styles.css">
+<style>
+  .admin { max-width: 1100px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .bar select, .bar input { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); }
+  .bar select { min-width: 320px; flex: 1; }
+  td[contenteditable] { outline: none; }
+  td[contenteditable]:focus { background: var(--accent-soft); }
+  td.saved { background: var(--live-soft); transition: background 1.5s; }
+  .log { font: 12px var(--mono); color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="admin">
+  <header class="top">
+    <div class="brand"><span class="logo" aria-hidden="true">RM</span>
+      <div><h1>Rate Card admin</h1><p class="sub">Internal Rate Card API · edit a cell and press Enter: RM-Sahayak quotes the new figure on the next question</p></div>
+    </div>
+  </header>
+  <div class="bar">
+    <input id="token" type="password" placeholder="Admin token" autocomplete="off" aria-label="Admin token">
+    <select id="table" aria-label="Rate table"></select>
+    <input id="wef" type="text" placeholder="New effective date (optional)" aria-label="Effective date">
+  </div>
+  <div class="card" id="view"><p class="empty">Loading tables…</p></div>
+  <div class="log" id="log" aria-live="polite"></div>
+</div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const token = $("token"), sel = $("table"), view = $("view"), log = $("log");
+  token.value = sessionStorage.getItem("ratesToken") || "";
+  token.addEventListener("change", () => sessionStorage.setItem("ratesToken", token.value));
+
+  async function loadList() {
+    const r = await (await fetch("/internal/rates")).json();
+    sel.innerHTML = r.tables.filter((t) => !t.category.startsWith("history"))
+      .map((t) => `<option value="${esc(t.id)}">${esc(t.id)} · ${esc((t.caption || t.section || "").slice(0, 80))}</option>`).join("");
+    const first = r.tables.find((t) => t.id === "term_deposits-01");
+    if (first) sel.value = first.id;
+    loadTable();
+  }
+
+  async function loadTable() {
+    const t = await (await fetch("/internal/rates/" + encodeURIComponent(sel.value))).json();
+    view.innerHTML = `<div class="card-head"><span class="card-title">${esc(t.caption || t.section)}</span><span class="badge official">v${esc(t.version)}</span></div>
+      <div class="meta">${t.effective_date ? "Effective " + esc(t.effective_date) + " · " : ""}${t.updated_at ? "updated " + esc(t.updated_at) + " by " + esc(t.updated_by || "") : ""}</div>
+      <div class="tbl"><table><thead><tr>${t.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>
+      ${t.rows.map((row, i) => `<tr>${t.columns.map((c, j) => `<td ${j ? `contenteditable data-row="${i}" data-col="${esc(c)}"` : ""}>${esc(row[c] ?? "")}</td>`).join("")}</tr>`).join("")}
+      </tbody></table></div>`;
+    view.querySelectorAll("td[contenteditable]").forEach((td) => {
+      td.dataset.old = td.textContent;
+      td.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); td.blur(); } });
+      td.addEventListener("blur", () => save(td));
+    });
+  }
+
+  async function save(td) {
+    const value = td.textContent.trim();
+    if (value === td.dataset.old) return;
+    const res = await fetch("/internal/rates/" + encodeURIComponent(sel.value), {
+      method: "PATCH", headers: { "Content-Type": "application/json", "X-Admin-Token": token.value },
+      body: JSON.stringify({ row: Number(td.dataset.row), column: td.dataset.col, value, effective_date: $("wef").value.trim(), changed_by: "admin page" }),
+    });
+    const out = await res.json();
+    if (!res.ok) { log.textContent = "Not saved: " + (out.detail || res.status); td.textContent = td.dataset.old; return; }
+    td.dataset.old = value; td.classList.add("saved"); setTimeout(() => td.classList.remove("saved"), 1600);
+    log.textContent = `Saved ${out.table_id} row ${out.row} “${out.column}”: ${out.old} → ${out.new} (v${out.version}, ${out.updated_at})`;
+    loadTable();
+  }
+
+  sel.addEventListener("change", loadTable);
+  loadList().catch((e) => { view.innerHTML = `<p class="empty">Could not load rate tables: ${esc(e.message)}</p>`; });
+})();
+</script>
+</body>
+</html>

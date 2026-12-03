@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect  # noqa: E402
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect  # noqa: E402
 from fastapi.responses import FileResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from google.adk.agents import LiveRequestQueue  # noqa: E402
@@ -27,7 +27,9 @@ from google.adk.runners import InMemoryRunner  # noqa: E402
 from google.genai import types  # noqa: E402
 
 from .agent import root_agent  # noqa: E402
+from . import rates  # noqa: E402
 from .leads import list_upcoming_followups  # noqa: E402
+from pydantic import BaseModel  # noqa: E402
 from .tools import is_transient  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -66,6 +68,12 @@ async def index():
     return FileResponse(FRONTEND / "index.html")
 
 
+@app.get("/admin")
+async def admin_page():
+    """Rate Card admin: edit a rate live (saving needs RATES_ADMIN_TOKEN)."""
+    return FileResponse(FRONTEND / "admin.html")
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True, "model": root_agent.model}
@@ -75,6 +83,50 @@ async def healthz():
 def followups():
     """Next 5 open follow-ups, shown on screen when the page opens (sync: runs in a worker thread)."""
     return list_upcoming_followups(5)
+
+
+# ---------------- Internal Rate Card API (mock of the bank's core pricing system) ----------------
+RATES_ADMIN_TOKEN = os.getenv("RATES_ADMIN_TOKEN", "")
+
+
+class RateUpdate(BaseModel):
+    row: int
+    column: str
+    value: str
+    effective_date: str = ""
+    changed_by: str = "admin"
+
+
+@app.get("/internal/rates")
+def rates_list(q: str = ""):
+    """All rate tables (summary), or the best matches for ?q=..."""
+    if q:
+        return {"query": q, "tables": rates.search(q, limit=3), "store": rates.store_label()}
+    return {"tables": rates.summaries(), "store": rates.store_label()}
+
+
+@app.get("/internal/rates/{table_id}")
+def rates_get(table_id: str):
+    t = rates.get_table(table_id)
+    if not t:
+        raise HTTPException(404, f"No rate table {table_id}")
+    return t
+
+
+@app.get("/internal/rates/{table_id}/history")
+def rates_history(table_id: str):
+    return {"table_id": table_id, "changes": rates.history(table_id)}
+
+
+@app.patch("/internal/rates/{table_id}")
+def rates_update(table_id: str, body: RateUpdate, x_admin_token: str = Header(default="")):
+    """Change one rate (admin only). The agent quotes the new figure on the next question."""
+    if not RATES_ADMIN_TOKEN or x_admin_token != RATES_ADMIN_TOKEN:
+        raise HTTPException(403, "Admin token missing or wrong (set RATES_ADMIN_TOKEN on the server).")
+    try:
+        return rates.update_cell(table_id, body.row, body.column, body.value, body.effective_date, body.changed_by)
+    except KeyError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.websocket("/ws")

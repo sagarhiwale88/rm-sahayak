@@ -174,6 +174,24 @@
       <div class="meta">${esc(r.note || "")}</div>`);
   }
 
+  function rateCard(r) {
+    const tables = r.tables || [];
+    if (!tables.length) { addCard(`<div class="card-title">Rate Card API: no matching table</div><div class="meta">“${esc(r.query || "")}” · checking the knowledge base instead</div>`); return; }
+    const one = (t) => {
+      const head = `<tr>${t.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>`;
+      const body = t.rows.slice(0, 12).map((row) => `<tr>${t.columns.map((c) => `<td>${esc(row[c] ?? "")}</td>`).join("")}</tr>`).join("");
+      const more = t.rows_total > t.rows.length ? ` · showing ${t.rows.length} of ${t.rows_total} rows` : "";
+      return `<div class="card-head"><span class="card-title">${esc(t.title)}</span><span class="badge official">Internal Rate Card API</span></div>
+        <div class="meta">${t.effective_date ? "Effective " + esc(t.effective_date) + " · " : ""}v${esc(t.version)}${t.updated_at ? " · updated " + esc(String(t.updated_at).replace("T", " ")) : ""}${more}</div>
+        <div class="tbl"><table><thead>${head}</thead><tbody>${body}</tbody></table></div>
+        ${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}
+        <div class="meta">Table ${esc(t.id)} · ${r.store === "Firestore" ? "live from Firestore" : esc(r.store || "")}</div>`;
+    };
+    let html = one(tables[0]);
+    if (tables.length > 1) html += `<details class="more"><summary>1 more matching table</summary><div class="card" style="margin-top:8px">${one(tables[1])}</div></details>`;
+    addCard(html);
+  }
+
   function lookupCard(r) {
     if (r.error) { addCard(`<div class="card-title">Lookup</div><div class="meta">${esc(r.error)}</div>`); return; }
     const badge = r.verification === "official" ? `<span class="badge official">official site</span>`
@@ -311,7 +329,8 @@
             endAfterReply.requested = true;
             endAfterReply.timer = setTimeout(finishVoiceEnd, 12000); // safety net if no goodbye arrives
           }
-          toolStarted[m.name].line = addLine("tool", m.name === "search_bob_products" ? `Searching BoB pages: “${a.query || ""}”`
+          toolStarted[m.name].line = addLine("tool", m.name === "get_rate_card" ? `Rate Card API: “${[a.product, a.customer_segment, a.tenure_or_amount].filter(Boolean).join(", ")}”…`
+            : m.name === "search_bob_products" ? `Searching BoB pages: “${a.query || ""}”`
             : m.name === "calculate_emi" ? "Calculating EMI…"
             : m.name === "compare_with_competitors" ? `Comparing “${a.competitor_product || a.product || ""}” with ${a.banks || "SBI, HDFC, ICICI, Axis, PNB"} (live web)…`
             : m.name === "lookup_competitor" ? `Looking up ${a.bank || "bank"}: “${a.question || ""}” (live web)…`
@@ -323,7 +342,8 @@
         } else if (m.type === "tool_result") {
           const t = toolStarted[m.name];
           if (t) { t.line.textContent += ` (${fmtMs(Math.round(performance.now() - t.at))})`; delete toolStarted[m.name]; }
-          if (m.name === "search_bob_products") searchCard(m.result || {});
+          if (m.name === "get_rate_card") rateCard(m.result || {});
+          else if (m.name === "search_bob_products") searchCard(m.result || {});
           else if (m.name === "calculate_emi") emiCard(m.result || {});
           else if (m.name === "compare_with_competitors") compareCard(m.result || {});
           else if (m.name === "lookup_competitor") lookupCard(m.result || {});
