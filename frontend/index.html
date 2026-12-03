@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b5f63">
+<title>RM-Sahayak</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">RM</span>
+      <div>
+        <h1>RM-Sahayak</h1>
+        <p class="sub">Voice assistant · Bank of Baroda public product data</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <span id="latency" class="latency" hidden title="Time from the end of your speech to the first audio of the reply"></span>
+      <span id="status" class="status idle">Offline</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="talk" aria-label="Conversation">
+      <div class="mic-wrap">
+        <button id="micBtn" class="mic" aria-pressed="false" aria-label="Start conversation">
+          <svg viewBox="0 0 24 24" width="38" height="38" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg>
+        </button>
+        <p id="micHint" class="hint">Tap to start. Then just talk, and interrupt any time.</p>
+      </div>
+
+      <div id="transcript" class="transcript" aria-live="polite">
+        <p class="empty">Try: <em>"Senior citizen FD rate for 444 days?"</em> or <em>"EMI on 50 lakh home loan for 20 years?"</em></p>
+      </div>
+
+      <form id="textForm" class="ask" autocomplete="off">
+        <label for="textInput" class="visually-hidden">Type a question</label>
+        <input id="textInput" type="text" placeholder="Or type a question (silent mode)">
+        <button type="submit">Ask</button>
+      </form>
+    </section>
+
+    <section class="cards" aria-label="Details">
+      <div class="followups" aria-label="Upcoming follow-ups">
+        <h2>Upcoming follow-ups <span id="fuStore" class="fu-store"></span></h2>
+        <ol id="fuList" class="fu-list"><li class="empty">Loading…</li></ol>
+      </div>
+      <h2>On your screen</h2>
+      <div id="cards" class="card-list">
+        <p class="empty">Rates, tables and EMI results appear here while RM-Sahayak speaks.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">Prototype built only on Bank of Baroda's publicly available website information. Not affiliated with or endorsed by the bank. Always confirm with the latest official circular.</footer>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

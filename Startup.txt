@@ -1,0 +1,2 @@
+cd C:\Users\sagar_h\Desktop\EXTERNAL\Google\rm-copilot\backend
+..\.venv\Scripts\python -m uvicorn app.main:app --port 8000

@@ -1,0 +1,359 @@
+// RM-Sahayak page logic: mic -> server (16 kHz PCM), server -> speaker (24 kHz PCM),
+// transcript bubbles, and cards for tool results.
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const micBtn = $("micBtn"), statusEl = $("status"), hint = $("micHint");
+  const transcript = $("transcript"), cards = $("cards");
+  const textForm = $("textForm"), textInput = $("textInput");
+
+  let ws = null, micCtx = null, micStream = null, playerCtx = null, player = null;
+  let live = false, retries = 0;
+  const bubbles = { user: null, agent: null };
+
+  // ---------- latency: end of the RM's speech -> first audio of the reply ----------
+  // End of speech is found on the mic stream with a simple energy detector whose threshold adapts to
+  // background noise. The figure includes Gemini's own end-of-turn wait, i.e. what the RM actually feels.
+  const latencyEl = $("latency");
+  const lat = { floor: 200, lastVoiceAt: 0, lastAgentAudioAt: 0, waiting: false, pending: null, samples: [] };
+  const toolStarted = {};
+
+  function onMicFrame(buf) {
+    const pcm = new Int16Array(buf);
+    let sum = 0;
+    for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
+    const rms = Math.sqrt(sum / pcm.length), now = performance.now();
+    if (rms > Math.max(lat.floor * 3, 400)) {
+      lat.lastVoiceAt = now;
+      // Count it as a new question only if the agent is not mid-reply (echo/noise while it talks).
+      if (now - lat.lastAgentAudioAt > 600) lat.waiting = true;
+    } else {
+      lat.floor += (rms - lat.floor) * (rms < lat.floor ? 0.05 : 0.002); // follow the noise floor
+    }
+  }
+
+  function onAgentAudio() {
+    const now = performance.now();
+    lat.lastAgentAudioAt = now;
+    if (!lat.waiting || !lat.lastVoiceAt) return;
+    lat.waiting = false;
+    const ms = Math.round(now - lat.lastVoiceAt);
+    lat.samples.push(ms);
+    const sorted = [...lat.samples].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    latencyEl.hidden = false;
+    latencyEl.textContent = `⚡ ${fmtMs(ms)} · median ${fmtMs(median)} (${sorted.length})`;
+    latencyEl.className = "latency " + (ms < 1000 ? "good" : ms < 2000 ? "ok" : "slow");
+    lat.pending = fmtMs(ms);
+    if (bubbles.agent) { bubbles.agent.dataset.latency = lat.pending; lat.pending = null; }
+  }
+
+  const fmtMs = (ms) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+
+  // ---------- status / transcript ----------
+  function setStatus(text, cls) { statusEl.textContent = text; statusEl.className = "status " + cls; }
+
+  function clearEmpty(el) { const e = el.querySelector(".empty"); if (e) e.remove(); }
+
+  function addLine(role, text) {
+    clearEmpty(transcript);
+    const p = document.createElement("p");
+    p.className = "msg " + role;
+    p.textContent = text;
+    transcript.appendChild(p);
+    transcript.scrollTop = transcript.scrollHeight;
+    return p;
+  }
+
+  function onTranscript(role, text, final) {
+    const other = role === "user" ? "agent" : "user";
+    bubbles[other] = null; // the other side's turn has ended
+    if (!bubbles[role]) {
+      bubbles[role] = addLine(role, "");
+      if (role === "agent" && lat.pending) { bubbles.agent.dataset.latency = lat.pending; lat.pending = null; }
+    }
+    const b = bubbles[role];
+    if (final) {
+      // Final events carry the full sentence; keep whichever is longer to avoid duplicates.
+      if (text.length >= b.textContent.length * 0.6) b.textContent = text.trim();
+      bubbles[role] = null;
+    } else {
+      b.textContent += text;
+    }
+    transcript.scrollTop = transcript.scrollHeight;
+  }
+
+  // ---------- cards ----------
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const rupees = (n) => "₹" + Number(n).toLocaleString("en-IN");
+
+  // Render Markdown text: tables become HTML tables, the rest stays as plain text.
+  function renderBody(md) {
+    const lines = String(md).split("\n");
+    let html = "", buf = [], table = [];
+    const flushText = () => { if (buf.join("").trim()) html += `<div class="body">${esc(buf.join("\n").trim())}</div>`; buf = []; };
+    const flushTable = () => {
+      if (!table.length) return;
+      const rows = table.filter((r) => !/^\|[\s:|-]+\|$/.test(r.trim()))
+        .map((r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.replace(/\\\*/g, "*").trim()));
+      const [head, ...rest] = rows;
+      html += `<div class="tbl"><table><thead><tr>${head.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>` +
+        rest.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("") + "</tbody></table></div>";
+      table = [];
+    };
+    for (const l of lines) {
+      if (l.trim().startsWith("|")) { flushText(); table.push(l); }
+      else { flushTable(); buf.push(l); }
+    }
+    flushTable(); flushText();
+    return html;
+  }
+
+  function addCard(html) {
+    clearEmpty(cards);
+    const div = document.createElement("div");
+    div.className = "card";
+    div.innerHTML = html;
+    cards.prepend(div);
+  }
+
+  function searchCard(res) {
+    const results = res.results || [];
+    if (!results.length) { addCard(`<div class="card-title">No matching BoB page found</div><div class="meta">${esc(res.query)}</div>`); return; }
+    const one = (r, i) => {
+      const title = (r.text.split("\n")[0] || "").replace(/^Bank of Baroda >\s*/, "");
+      const body = r.text.split("\n").slice(1).join("\n");
+      return `<div class="card-head"><span class="card-title">${esc(title)}</span>
+          <span class="badge ${r.doc_type === "official_rate_card" ? "official" : ""}">${r.doc_type === "official_rate_card" ? "Official rate card" : r.doc_type === "faq" ? "FAQ" : "Product page"}</span></div>
+        <div class="meta">${r.effective_date ? "Effective " + esc(r.effective_date) + " · " : ""}Saved ${esc(r.saved_on)}${i === 0 ? " · search: “" + esc(res.query) + "”" : ""}</div>
+        ${renderBody(body)}
+        <a href="${esc(r.source_url)}" target="_blank" rel="noopener">${esc(r.source_url)}</a>`;
+    };
+    let html = one(results[0], 0);
+    if (results.length > 1) {
+      html += `<details class="more"><summary>${results.length - 1} more source(s)</summary>` +
+        results.slice(1).map((r, i) => `<div class="card" style="margin-top:8px">${one(r, i + 1)}</div>`).join("") + "</details>";
+    }
+    addCard(html);
+  }
+
+  function emiCard(r) {
+    if (r.error) { addCard(`<div class="card-title">EMI</div><div class="meta">${esc(r.error)}</div>`); return; }
+    addCard(`<div class="card-head"><span class="card-title">EMI calculation</span><span class="badge">calculator</span></div>
+      <div class="emi">
+        <div><div class="lbl">Monthly EMI</div><div class="big">${rupees(r.emi)}</div></div>
+        <div><div class="lbl">Loan</div><div>${rupees(r.principal)}</div></div>
+        <div><div class="lbl">Rate · Tenure</div><div>${esc(r.annual_rate_percent)}% · ${esc(r.tenure_months)} months</div></div>
+        <div><div class="lbl">Total interest</div><div>${rupees(r.total_interest)}</div></div>
+      </div>`);
+  }
+
+  function compareCard(r) {
+    const rows = r.rows || [];
+    if (!rows.length) { addCard(`<div class="card-title">Comparison unavailable</div><div class="meta">${esc(r.product)}</div>`); return; }
+    const badge = (v) => v === "official" ? `<span class="badge official">official site</span>`
+      : v === "third_party" ? `<span class="badge warn">online source</span>` : `<span class="badge">not found</span>`;
+    const src = (row) => row.source_url
+      ? `<a href="${esc(row.source_url)}" target="_blank" rel="noopener">${esc(row.source || "source")}</a>` : esc(row.source || "");
+    const body = rows.map((row) => `<tr class="${row.bank === "Bank of Baroda" ? "home" : ""}">
+        <td><strong>${esc(row.bank)}</strong></td><td>${esc(row.rate)}</td><td>${esc(row.fees)}</td>
+        <td>${esc(row.key_feature)}</td><td>${esc(row.effective_date || "")}</td><td>${badge(row.verification)} ${src(row)}</td></tr>`).join("");
+    const pitch = (r.pitch_points || []).map((p) => `<li>${esc(p)}</li>`).join("");
+    addCard(`<div class="card-head"><span class="card-title">Comparison: ${esc(r.product)}</span><span class="badge">live web · ${esc(r.searched_on)}</span></div>
+      ${r.customer_profile ? `<div class="meta">Profile: ${esc(r.customer_profile)}</div>` : ""}
+      ${r.summary ? `<div>${esc(r.summary)}</div>` : ""}
+      <div class="tbl"><table><thead><tr><th>Bank</th><th>Rate</th><th>Fees</th><th>Key feature</th><th>Effective</th><th>Source</th></tr></thead><tbody>${body}</tbody></table></div>
+      ${pitch ? `<div><div class="lbl">Pitch points</div><ul class="pitch">${pitch}</ul></div>` : ""}
+      <div class="meta">${esc(r.note || "")}</div>`);
+  }
+
+  function lookupCard(r) {
+    if (r.error) { addCard(`<div class="card-title">Lookup</div><div class="meta">${esc(r.error)}</div>`); return; }
+    const badge = r.verification === "official" ? `<span class="badge official">official site</span>`
+      : r.verification === "third_party" ? `<span class="badge warn">online source</span>` : `<span class="badge">not found</span>`;
+    const src = r.source_url ? `<a href="${esc(r.source_url)}" target="_blank" rel="noopener">${esc(r.source || r.source_url)}</a>` : "";
+    addCard(`<div class="card-head"><span class="card-title">${esc(r.bank)} · ${esc(r.question)}</span>${badge}</div>
+      ${r.customer_profile ? `<div class="meta">Profile: ${esc(r.customer_profile)}</div>` : ""}
+      <div class="body">${esc(r.answer)}</div>
+      <div class="meta">Live web · ${esc(r.searched_on)} ${src ? "· " + src : ""}</div>`);
+  }
+
+  // ---------- leads & follow-ups ----------
+  const fuList = $("fuList"), fuStore = $("fuStore");
+  const draftCards = {};
+  const fmtDate = (iso) => iso ? new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" }) : "No date";
+  const leadAmount = (l) => (l.amount_rupees ? " · " + rupees(l.amount_rupees) : "");
+
+  function renderFollowups(list, store) {
+    if (store) fuStore.textContent = "· " + store;
+    if (!list || !list.length) { fuList.innerHTML = `<li class="empty">No upcoming follow-ups. Say “log a lead for …” to add one.</li>`; return; }
+    const today = new Date().toISOString().slice(0, 10);
+    fuList.innerHTML = list.map((l) => `<li class="${l.follow_up_date === today ? "today" : ""}">
+        <span class="fu-date">${esc(fmtDate(l.follow_up_date))}</span>
+        <span class="fu-main"><strong>${esc(l.client_name)}</strong> · ${esc(l.product)}${esc(leadAmount(l))}
+          <span class="fu-sub">${esc(l.follow_up_action || "")}${l.notes ? " — " + esc(l.notes) : ""}</span></span>
+        <span class="fu-id">${esc(l.lead_id || "")}</span></li>`).join("");
+  }
+
+  async function loadFollowups() {
+    try { const r = await (await fetch("/api/followups")).json(); renderFollowups(r.followups, r.store); }
+    catch (_) { fuList.innerHTML = `<li class="empty">Follow-ups unavailable.</li>`; }
+  }
+
+  const leadFields = (l) => `<div class="emi">
+      <div><div class="lbl">Client</div><div><strong>${esc(l.client_name)}</strong></div></div>
+      <div><div class="lbl">Product</div><div>${esc(l.product)}${esc(leadAmount(l))}</div></div>
+      <div><div class="lbl">Follow-up</div><div>${esc(fmtDate(l.follow_up_date))} · ${esc(l.follow_up_action)}</div></div>
+      <div><div class="lbl">Notes</div><div>${esc(l.notes || "—")}</div></div></div>`;
+
+  function draftCard(r) {
+    if (r.error) { addCard(`<div class="card-title">Lead not prepared</div><div class="meta">${esc(r.error)}</div>`); return; }
+    addCard(`<div class="card-head"><span class="card-title">New lead</span><span class="badge warn" data-state>Awaiting your “yes”</span></div>
+      ${leadFields(r.lead)}<div class="meta">Draft ${esc(r.draft_id)} · nothing is saved until you confirm by voice</div>`);
+    draftCards[r.draft_id] = cards.firstElementChild;
+  }
+
+  function savedCard(r) {
+    if (r.error) { addCard(`<div class="card-title">Lead not saved</div><div class="meta">${esc(r.error)}</div>`); return; }
+    const card = draftCards[r.draft_id];
+    if (card) {   // turn the pending draft into the saved record
+      const b = card.querySelector("[data-state]");
+      b.className = "badge official"; b.textContent = `Saved · ${r.lead_id}`;
+      card.querySelector(".meta").textContent = `Saved to ${r.store} at ${new Date().toLocaleTimeString("en-IN")}`;
+      delete draftCards[r.draft_id];
+    } else {
+      addCard(`<div class="card-head"><span class="card-title">Lead saved</span><span class="badge official">${esc(r.lead_id)}</span></div>
+        ${leadFields(r.lead)}<div class="meta">Saved to ${esc(r.store)}</div>`);
+    }
+    renderFollowups(r.upcoming, r.store);
+  }
+
+  loadFollowups();
+
+  // ---------- audio ----------
+  async function startAudio() {
+    playerCtx = new AudioContext({ sampleRate: 24000 });
+    await playerCtx.audioWorklet.addModule("/static/pcm-player.js");
+    player = new AudioWorkletNode(playerCtx, "pcm-player", { outputChannelCount: [2] });
+    player.connect(playerCtx.destination);
+    player.port.onmessage = (e) => micBtn.classList.toggle("speaking", !!e.data);
+
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    micCtx = new AudioContext({ sampleRate: 16000 });
+    await micCtx.audioWorklet.addModule("/static/pcm-recorder.js");
+    const src = micCtx.createMediaStreamSource(micStream);
+    const rec = new AudioWorkletNode(micCtx, "pcm-recorder");
+    const mute = micCtx.createGain(); mute.gain.value = 0;
+    src.connect(rec); rec.connect(mute); mute.connect(micCtx.destination);
+    rec.port.onmessage = (e) => {
+      if (!ws || ws.readyState !== 1) return;
+      onMicFrame(e.data);
+      ws.send(e.data);
+    };
+  }
+
+  function stopAudio() {
+    micStream?.getTracks().forEach((t) => t.stop());
+    micCtx?.close(); playerCtx?.close();
+    micStream = micCtx = playerCtx = player = null;
+    micBtn.classList.remove("speaking");
+  }
+
+  // ---------- connection ----------
+  function connect() {
+    return new Promise((resolve, reject) => {
+      ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => { retries = 0; resolve(); };
+      ws.onerror = () => reject(new Error("Could not connect to the server."));
+      ws.onclose = () => {
+        if (!live) return;
+        // Network blip: reconnect automatically (mic keeps running), give up after 3 tries.
+        if (retries < 3) {
+          retries += 1;
+          setStatus("Reconnecting…", "idle");
+          setTimeout(() => connect().then(() => setStatus("Live", "live")).catch(() => {}), 800 * retries); // a failed attempt fires onclose again
+        } else {
+          stop("Connection lost. Check your internet and tap to start again.");
+        }
+      };
+      ws.onmessage = (e) => {
+        if (typeof e.data !== "string") { onAgentAudio(); player?.port.postMessage(e.data, [e.data]); return; }
+        const m = JSON.parse(e.data);
+        if (m.type !== "reconnecting" && statusEl.textContent === "Reconnecting…") setStatus("Live", "live");
+        if (m.type === "reconnecting") setStatus("Reconnecting…", "idle");
+        else if (m.type === "transcript") onTranscript(m.role, m.text, m.final);
+        else if (m.type === "interrupted") {
+          player?.port.postMessage("clear"); bubbles.agent = null;
+          lat.lastAgentAudioAt = 0; lat.waiting = true; // time the reply to the interruption
+        }
+        else if (m.type === "turn_complete") { bubbles.agent = null; bubbles.user = null; }
+        else if (m.type === "tool_call") {
+          const a = m.args || {};
+          toolStarted[m.name] = { at: performance.now(), line: null };
+          toolStarted[m.name].line = addLine("tool", m.name === "search_bob_products" ? `Searching BoB pages: “${a.query || ""}”`
+            : m.name === "calculate_emi" ? "Calculating EMI…"
+            : m.name === "compare_with_competitors" ? `Comparing “${a.competitor_product || a.product || ""}” with ${a.banks || "SBI, HDFC, ICICI, Axis, PNB"} (live web)…`
+            : m.name === "lookup_competitor" ? `Looking up ${a.bank || "bank"}: “${a.question || ""}” (live web)…`
+            : m.name === "create_lead" ? `Preparing lead for ${a.client_name || "client"}…`
+            : m.name === "confirm_lead" ? "Saving lead…"
+            : m.name === "list_upcoming_followups" ? "Checking follow-ups…"
+            : `Running ${m.name}…`);
+        } else if (m.type === "tool_result") {
+          const t = toolStarted[m.name];
+          if (t) { t.line.textContent += ` (${fmtMs(Math.round(performance.now() - t.at))})`; delete toolStarted[m.name]; }
+          if (m.name === "search_bob_products") searchCard(m.result || {});
+          else if (m.name === "calculate_emi") emiCard(m.result || {});
+          else if (m.name === "compare_with_competitors") compareCard(m.result || {});
+          else if (m.name === "lookup_competitor") lookupCard(m.result || {});
+          else if (m.name === "create_lead") draftCard(m.result || {});
+          else if (m.name === "confirm_lead") savedCard(m.result || {});
+          else if (m.name === "list_upcoming_followups") renderFollowups((m.result || {}).followups, (m.result || {}).store);
+        } else if (m.type === "error") { addLine("tool", "Error: " + m.message); setStatus("Error", "error"); }
+      };
+    });
+  }
+
+  async function start() {
+    try {
+      setStatus("Connecting…", "idle");
+      await connect();
+      await startAudio();
+      live = true;
+      micBtn.setAttribute("aria-pressed", "true");
+      micBtn.setAttribute("aria-label", "Stop conversation");
+      hint.textContent = "Listening. Use earphones so RM-Sahayak doesn't hear itself.";
+      setStatus("Live", "live");
+    } catch (err) {
+      stop(err.name === "NotAllowedError" ? "Microphone blocked. Allow mic access in the browser and try again." : String(err.message || err));
+    }
+  }
+
+  function stop(msg) {
+    live = false;
+    if (ws) ws.onclose = null;
+    try { ws?.close(); } catch (_) {}
+    ws = null;
+    stopAudio();
+    micBtn.setAttribute("aria-pressed", "false");
+    micBtn.setAttribute("aria-label", "Start conversation");
+    hint.textContent = msg || "Tap to start. Then just talk, and interrupt any time.";
+    setStatus(msg ? "Offline" : "Ready", msg ? "idle" : "ready");
+  }
+
+  micBtn.addEventListener("click", () => (live ? stop() : start()));
+
+  textForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = textInput.value.trim();
+    if (!text) return;
+    if (!live) await start();
+    if (ws && ws.readyState === 1) {
+      ws.send(JSON.stringify({ type: "text", text }));
+      lat.lastVoiceAt = performance.now(); lat.waiting = true; // typed question: time from send
+      addLine("user", text);
+      textInput.value = "";
+    }
+  });
+})();

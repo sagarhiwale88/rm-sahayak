@@ -1,0 +1,163 @@
+"""Web server: serves the RM-Sahayak page and bridges browser audio <-> Gemini Live (via ADK).
+
+Browser -> server (WebSocket /ws):
+    binary frame  = microphone audio, 16-bit PCM mono, 16 kHz
+    text frame    = JSON {"type": "text", "text": "..."}  (typed question, optional)
+Server -> browser:
+    binary frame  = agent voice, 16-bit PCM mono, 24 kHz
+    text frame    = JSON events: transcript / tool_call / tool_result / interrupted / turn_complete / error
+"""
+import asyncio
+import json
+import logging
+import os
+import uuid
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect  # noqa: E402
+from fastapi.responses import FileResponse  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from google.adk.agents import LiveRequestQueue  # noqa: E402
+from google.adk.agents.run_config import RunConfig, StreamingMode, ToolThreadPoolConfig  # noqa: E402
+from google.adk.runners import InMemoryRunner  # noqa: E402
+from google.genai import types  # noqa: E402
+
+from .agent import root_agent  # noqa: E402
+from .leads import list_upcoming_followups  # noqa: E402
+from .tools import is_transient  # noqa: E402
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("rm-sahayak")
+
+APP_NAME = "rm_sahayak"
+FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
+VOICE = os.getenv("LIVE_VOICE", "")
+
+app = FastAPI(title="RM-Sahayak")
+runner = InMemoryRunner(app_name=APP_NAME, agent=root_agent)
+
+
+def run_config() -> RunConfig:
+    speech = None
+    if VOICE:
+        speech = types.SpeechConfig(
+            voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=VOICE))
+        )
+    return RunConfig(
+        streaming_mode=StreamingMode.BIDI,
+        response_modalities=["AUDIO"],
+        speech_config=speech,
+        input_audio_transcription=types.AudioTranscriptionConfig(),
+        output_audio_transcription=types.AudioTranscriptionConfig(),
+        # Long meetings: let the model trim old context instead of hitting the limit.
+        context_window_compression=types.ContextWindowCompressionConfig(
+            trigger_tokens=100_000, sliding_window=types.SlidingWindow(target_tokens=80_000)
+        ),
+        tool_thread_pool_config=ToolThreadPoolConfig(max_workers=4),
+    )
+
+
+@app.get("/")
+async def index():
+    return FileResponse(FRONTEND / "index.html")
+
+
+@app.get("/healthz")
+async def healthz():
+    return {"ok": True, "model": root_agent.model}
+
+
+@app.get("/api/followups")
+def followups():
+    """Next 5 open follow-ups, shown on screen when the page opens (sync: runs in a worker thread)."""
+    return list_upcoming_followups(5)
+
+
+@app.websocket("/ws")
+async def ws_endpoint(ws: WebSocket):
+    await ws.accept()
+    user_id = f"rm-{uuid.uuid4().hex[:8]}"
+    session = await runner.session_service.create_session(app_name=APP_NAME, user_id=user_id)
+    queue = LiveRequestQueue()
+    log.info("session started %s", user_id)
+
+    async def browser_to_agent():
+        while True:
+            msg = await ws.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+            if msg.get("bytes"):
+                queue.send_realtime(types.Blob(data=msg["bytes"], mime_type="audio/pcm;rate=16000"))
+            elif msg.get("text"):
+                data = json.loads(msg["text"])
+                if data.get("type") == "text" and data.get("text", "").strip():
+                    queue.send_content(types.Content(role="user", parts=[types.Part(text=data["text"])]))
+
+    async def agent_to_browser():
+        # Reconnect to Gemini Live if the network resets the connection (common on some Wi-Fi/ISPs).
+        failures = 0
+        while True:
+            try:
+                async for ev in runner.run_live(session=session, live_request_queue=queue, run_config=run_config()):
+                    failures = 0
+                    await forward(ev)
+                return  # live flow ended normally
+            except (WebSocketDisconnect, asyncio.CancelledError):
+                raise
+            except Exception as e:
+                failures += 1
+                if not is_transient(e) or failures > 4:
+                    raise
+                log.warning("live connection dropped (%s); reconnecting (attempt %d)", type(e).__name__, failures)
+                await ws.send_text(json.dumps({"type": "reconnecting"}))
+                await asyncio.sleep(0.5 * failures)
+
+    async def forward(ev):
+        """Send one ADK event to the browser as audio bytes or a JSON message."""
+        if ev.error_code or ev.error_message:
+            await ws.send_text(json.dumps({"type": "error", "message": ev.error_message or ev.error_code}))
+        if ev.interrupted:
+            await ws.send_text(json.dumps({"type": "interrupted"}))
+        if ev.input_transcription and ev.input_transcription.text:
+            await ws.send_text(json.dumps({"type": "transcript", "role": "user",
+                                           "text": ev.input_transcription.text,
+                                           "final": bool(ev.input_transcription.finished)}))
+        if ev.output_transcription and ev.output_transcription.text:
+            await ws.send_text(json.dumps({"type": "transcript", "role": "agent",
+                                           "text": ev.output_transcription.text,
+                                           "final": bool(ev.output_transcription.finished)}))
+        if ev.content and ev.content.parts:
+            for p in ev.content.parts:
+                if p.inline_data and p.inline_data.mime_type and p.inline_data.mime_type.startswith("audio/"):
+                    await ws.send_bytes(p.inline_data.data)
+                elif p.function_call:
+                    await ws.send_text(json.dumps({"type": "tool_call", "name": p.function_call.name,
+                                                   "args": p.function_call.args or {}}, default=str))
+                elif p.function_response:
+                    await ws.send_text(json.dumps({"type": "tool_result", "name": p.function_response.name,
+                                                   "result": p.function_response.response}, default=str))
+        if ev.turn_complete:
+            await ws.send_text(json.dumps({"type": "turn_complete"}))
+
+    tasks = [asyncio.create_task(browser_to_agent()), asyncio.create_task(agent_to_browser())]
+    try:
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for t in done:
+            if t.exception() and not isinstance(t.exception(), WebSocketDisconnect):
+                log.exception("session error", exc_info=t.exception())
+                try:
+                    await ws.send_text(json.dumps({"type": "error", "message": str(t.exception())[:300]}))
+                except Exception:
+                    pass
+    finally:
+        queue.close()
+        for t in tasks:
+            t.cancel()
+        log.info("session ended %s", user_id)
+
+
+app.mount("/static", StaticFiles(directory=FRONTEND), name="static")

@@ -1,0 +1,162 @@
+<title>RM-Sahayak Build Plan</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: single reading column (~880px) with a status strip, rubric table, flow diagram, day-by-day timeline. */
+:root{
+  --bg:#f4f7f8; --surface:#ffffff; --fg:#13222b; --muted:#566874; --line:#d8e1e5;
+  --accent:#0b6b6b; --accent-soft:#e1f0ef; --flag:#b86e00; --flag-soft:#fbf0dc;
+  --ok:#1f7a3f; --display:"Manrope",system-ui,sans-serif; --body:"Inter",system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0e171c; --surface:#15222a; --fg:#e3ecef; --muted:#93a6b0; --line:#26363f;
+  --accent:#4fc2bd; --accent-soft:#163533; --flag:#f0b14a; --flag-soft:#3a2c12; --ok:#5fcf8a; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0e171c; --surface:#15222a; --fg:#e3ecef; --muted:#93a6b0; --line:#26363f;
+  --accent:#4fc2bd; --accent-soft:#163533; --flag:#f0b14a; --flag-soft:#3a2c12; --ok:#5fcf8a; color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.6}
+.wrap{max-width:880px;margin:0 auto;padding-block:40px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:44px}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;line-height:1.2}
+h1{font-size:clamp(28px,5vw,40px);font-weight:800;letter-spacing:-.01em}
+h2{font-size:22px;font-weight:700;margin-bottom:14px}
+h3{font-size:16px;font-weight:700}
+p{margin:0;max-width:68ch}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+header{display:flex;flex-direction:column;gap:12px}
+.lede{font-size:17px;color:var(--muted)}
+.strip{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.chip{font-family:var(--mono);font-size:12.5px;padding:5px 10px;border-radius:6px;background:var(--surface);border:1px solid var(--line);font-variant-numeric:tabular-nums}
+.chip.due{background:var(--flag-soft);border-color:transparent;color:var(--flag);font-weight:500}
+.verdict{background:var(--accent-soft);border-radius:10px;padding:18px 20px;display:flex;flex-direction:column;gap:6px}
+.verdict strong{font-family:var(--display);font-size:18px}
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:560px;font-size:14px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:var(--mono);font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:500}
+tr:last-child td{border-bottom:0}
+td.num{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;white-space:nowrap}
+.pill.hi{background:var(--accent-soft);color:var(--accent)}
+.pill.mid{background:var(--flag-soft);color:var(--flag)}
+tr.deadline td{background:var(--flag-soft)}
+.risks{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.risk{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:var(--surface);display:flex;flex-direction:column;gap:6px;min-width:0}
+.risk p{color:var(--muted);font-size:14px}
+.flow{display:flex;flex-direction:column;gap:0;align-items:stretch}
+.node{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:12px 16px;min-width:0}
+.node.core{border-color:var(--accent)}
+.node .k{font-family:var(--mono);font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.arrow{font-family:var(--mono);color:var(--muted);font-size:12.5px;padding:6px 0 6px 22px;border-left:2px solid var(--line);margin-left:24px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.tool{font-family:var(--mono);font-size:12.5px;padding:4px 9px;border-radius:6px;background:var(--accent-soft);color:var(--accent)}
+.path{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.step{border-top:3px solid var(--accent);background:var(--surface);border-radius:0 0 10px 10px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.step p{font-size:14px;color:var(--muted)}
+.step .n{font-family:var(--mono);font-size:12px;color:var(--accent)}
+ul.tight{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;max-width:70ch}
+.note{font-size:13px;color:var(--muted)}
+code{font-family:var(--mono);font-size:13px}
+</style>
+
+<div class="wrap">
+<header>
+  <span class="eyebrow">Build with Google Gemini · PS01 Enterprise Knowledge &amp; Decision Agent</span>
+  <h1>RM-Sahayak build plan</h1>
+  <p class="lede">A hands-free voice assistant for banking Relationship Managers. It answers product questions from the bank's knowledge base, benchmarks competitors from the public web, and replies by voice in under a second, using Gemini Live on Google Cloud.</p>
+  <div class="strip">
+    <span class="chip">Today 24 Nov</span>
+    <span class="chip due">Idea submission closes 3 Dec</span>
+    <span class="chip due">Prototype phase ends 6 Dec</span>
+    <span class="chip">Evaluation 7–13 Dec</span>
+    <span class="chip">Top teams 15 Dec</span>
+    <span class="chip">Demo Day 18–19 Dec</span>
+  </div>
+</header>
+
+<section>
+  <h2>Verdict</h2>
+  <div class="verdict">
+    <strong>Strong idea for this hackathon, and buildable in 12 days with an AI coding agent.</strong>
+    <p>It contains every part of the architecture the Google Cloud architect asked for in the orientation: Gemini Live speech-to-speech, tool calling, RAG grounding, web search and Cloud Run. Most teams will build customer-facing bank bots. An employee voice assistant with live competitor benchmarking stands out. The main risk is the schedule, not the technology.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Fit against the judging rubric</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Criterion</th><th>Weight</th><th>Fit</th><th>How to maximise it</th></tr></thead>
+    <tbody>
+      <tr><td>Gemini Enterprise capability</td><td class="num">25%</td><td><span class="pill hi">High</span></td><td>Gemini Live on Vertex AI, ADK, Vertex AI Search, Search grounding, Cloud Run. All on the Google stack.</td></tr>
+      <tr><td>Product quality &amp; execution</td><td class="num">25%</td><td><span class="pill mid">Medium–high</span></td><td>A polished, working mobile demo. Keep the scope tight.</td></tr>
+      <tr><td>Use case &amp; business impact</td><td class="num">20%</td><td><span class="pill hi">Very high</span></td><td>BFSI is India's largest enterprise AI market. Quantify it: answers on the spot, no callbacks.</td></tr>
+      <tr><td>Innovation &amp; presentation</td><td class="num">20%</td><td><span class="pill hi">High</span></td><td>An employee voice assistant that combines internal knowledge with an external benchmark in one answer.</td></tr>
+      <tr><td>Build journey on social media</td><td class="num">10%</td><td><span class="pill hi">Easy</span></td><td>Regular LinkedIn posts tagging Google Cloud, YourStory and Hack2skill with #BuildwithGemini.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>Risks and how we design around them</h2>
+  <div class="risks">
+    <div class="risk"><h3>No real bank data</h3><p>Build for the fictional "Demo Bank" from realistic product sheets. Benchmark it against real competitors' public rates only.</p></div>
+    <div class="risk"><h3>Talking to AI in front of a client</h3><p>Three modes: Quick Ask through earphones, a Silent Card on screen, and a post-meeting Debrief.</p></div>
+    <div class="risk"><h3>Accuracy and compliance</h3><p>Every answer names its source. Competitor figures carry a "web data, may be outdated" note. Calculations come from tools, never from the model's guess.</p></div>
+    <div class="risk"><h3>Tight schedule</h3><p>If behind, cut the CRM layer first. Never cut the voice, RAG and competitor core.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Pipeline</h2>
+  <div class="flow">
+    <div class="node"><span class="k">Client</span><h3>RM's phone: mobile web app with earphones</h3><p class="note">Push-to-talk or hands-free · browser noise suppression · transcript, comparison cards, sources</p></div>
+    <div class="arrow">WebSocket · 16 kHz PCM audio both ways</div>
+    <div class="node"><span class="k">Cloud Run</span><h3>Python backend with a Google ADK agent</h3><p class="note">Stage state machine (Greeting → Client context → Q&amp;A → Debrief) swaps in small prompt cards to keep latency and cost low</p></div>
+    <div class="arrow">bidirectional stream</div>
+    <div class="node core"><span class="k">Vertex AI</span><h3>Gemini Live native-audio model</h3><p class="note">Speech-to-speech · semantic VAD · natural interruptions · English and Hinglish</p>
+      <div class="tools"><span class="tool">search_bank_kb</span><span class="tool">google_search</span><span class="tool">calc_emi</span><span class="tool">check_eligibility</span><span class="tool">get_client_profile</span><span class="tool">log_meeting_note</span><span class="tool">draft_followup</span></div>
+    </div>
+    <div class="arrow">tool backends</div>
+    <div class="node"><span class="k">Data</span><h3>Vertex AI Search (product sheets) · Google Search · Firestore (mock CRM)</h3></div>
+  </div>
+</section>
+
+<section>
+  <h2>Day-by-day map</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Date</th><th>Milestone</th><th>Done when</th></tr></thead>
+    <tbody>
+      <tr><td class="num">24–25 Nov</td><td>Register, submit idea, accounts, project setup</td><td>Idea submitted under PS01 · gcloud logged in · APIs enabled</td></tr>
+      <tr><td class="num">26 Nov</td><td>Knowledge base (attend the hands-on session)</td><td>~10 Demo Bank sheets indexed in Vertex AI Search</td></tr>
+      <tr><td class="num">27 Nov</td><td>Voice hello-world</td><td>You talk in the browser, Gemini Live talks back, and you can interrupt it</td></tr>
+      <tr><td class="num">28–29 Nov</td><td>RM persona, RAG and calculators</td><td>20 test questions answered with sources · EMI matches a bank calculator</td></tr>
+      <tr><td class="num">30 Nov</td><td>Competitor benchmarking</td><td>Spoken comparison plus an on-screen card</td></tr>
+      <tr><td class="num">1 Dec</td><td>Mock CRM and voice debrief</td><td>Profile-aware pitch · spoken notes saved to Firestore</td></tr>
+      <tr><td class="num">2 Dec</td><td>Mobile UX polish</td><td>Push-to-talk, hands-free, cards and Hinglish work on your phone</td></tr>
+      <tr class="deadline"><td class="num">3 Dec</td><td>Deploy to Cloud Run · idea deadline</td><td>Public HTTPS link works on 4G with earphones</td></tr>
+      <tr><td class="num">4 Dec</td><td>Hardening</td><td>Latency under ~1.5 s · no invented rates · long sessions stay up</td></tr>
+      <tr><td class="num">5 Dec</td><td>Submission assets</td><td>1–2 min video, architecture diagram, public GitHub repo, deck, LinkedIn post</td></tr>
+      <tr class="deadline"><td class="num">6 Dec</td><td>Buffer and submit</td><td>Prototype submitted</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>Building without being a developer</h2>
+  <p style="margin-bottom:14px">You direct an AI coding agent. It writes, runs and deploys the code; you test on your phone and decide. Pick one main agent and stay with it.</p>
+  <div class="path">
+    <div class="step"><span class="n">Days 2–3 · warm-up</span><h3>Google AI Studio Build mode</h3><p>Browser-based vibe coding with Live API starters and one-click Cloud Run deploy. A talking demo in hours, and screenshots for LinkedIn.</p></div>
+    <div class="step"><span class="n">Main build · option A</span><h3>Claude Code</h3><p>Works in your project folder: sets up the environment, writes the backend and frontend, debugs and deploys to Cloud Run.</p></div>
+    <div class="step"><span class="n">Main build · option B</span><h3>Google Antigravity</h3><p>Google's agentic IDE, named in the orientation. Works well for the "built with Google" story in your posts.</p></div>
+  </div>
+  <ul class="tight" style="margin-top:16px">
+    <li>Ask for one milestone at a time, then test it yourself before moving on.</li>
+    <li>Commit to GitHub after every working milestone so you can roll back.</li>
+    <li>You handle what needs your identity: Google Cloud billing, logins, API keys (in <code>backend/.env</code> only) and the final submission.</li>
+    <li>The app's model is Gemini on Vertex AI, whichever agent writes the code. Judges score what the app uses.</li>
+  </ul>
+</section>
+
+<p class="note">"Demo Bank" is fictional. Competitor figures come from public web sources and may be out of date.</p>
+</div>
