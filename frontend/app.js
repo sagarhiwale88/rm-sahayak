@@ -203,6 +203,20 @@
       <div class="meta">Live web · ${esc(r.searched_on)} ${src ? "· " + src : ""}</div>`);
   }
 
+  // ---------- access code (public deployment) ----------
+  const accessCode = () => localStorage.getItem("rmSahayakCode") || "";
+  async function ensureAccessCode(force) {
+    if (!force) {
+      const cfg = await (await fetch("/api/config")).json().catch(() => ({}));
+      if (!cfg.access_code_required || accessCode()) return true;
+    }
+    const c = window.prompt("Enter the RM-Sahayak access code shared by your team:");
+    if (!c) return false;
+    localStorage.setItem("rmSahayakCode", c.trim());
+    loadFollowups();
+    return true;
+  }
+
   // ---------- leads & follow-ups ----------
   const fuList = $("fuList"), fuStore = $("fuStore");
   const draftCards = {};
@@ -221,7 +235,11 @@
   }
 
   async function loadFollowups() {
-    try { const r = await (await fetch("/api/followups")).json(); renderFollowups(r.followups, r.store); }
+    try {
+      const res = await fetch("/api/followups", { headers: { "X-Access-Code": accessCode() } });
+      if (res.status === 401) { fuList.innerHTML = `<li class="empty">Enter the access code (tap the mic) to see follow-ups.</li>`; return; }
+      const r = await res.json(); renderFollowups(r.followups, r.store);
+    }
     catch (_) { fuList.innerHTML = `<li class="empty">Follow-ups unavailable.</li>`; }
   }
 
@@ -332,11 +350,16 @@
   // ---------- connection ----------
   function connect() {
     return new Promise((resolve, reject) => {
-      ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+      ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?code=" + encodeURIComponent(accessCode()));
       ws.binaryType = "arraybuffer";
       ws.onopen = () => { retries = 0; resolve(); };
       ws.onerror = () => reject(new Error("Could not connect to the server."));
-      ws.onclose = () => {
+      ws.onclose = (e) => {
+        if (e.code === 4401) {  // wrong or missing access code
+          localStorage.removeItem("rmSahayakCode");
+          stop("Wrong access code. Tap the mic to enter it again.");
+          return;
+        }
         if (!live) return;
         // Network blip: reconnect automatically (mic keeps running), give up after 3 tries.
         if (retries < 3) {
@@ -400,6 +423,7 @@
 
   async function start() {
     try {
+      if (!(await ensureAccessCode())) { stop("An access code is needed. Tap the mic to enter it."); return; }
       setStatus("Connecting…", "idle");
       await connect();
       await startAudio();

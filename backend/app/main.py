@@ -74,14 +74,31 @@ async def admin_page():
     return FileResponse(FRONTEND / "admin.html")
 
 
+@app.get("/health")  # Cloud Run reserves paths ending in "z", so /healthz only works locally
 @app.get("/healthz")
 async def healthz():
     return {"ok": True, "model": root_agent.model}
 
 
+# Access code: when ACCESS_CODE is set (public deployment), the voice session and the RM's data need it,
+# so a leaked link cannot run up Gemini usage. Public bank rate tables stay readable.
+ACCESS_CODE = os.getenv("ACCESS_CODE", "")
+
+
+def _code_ok(code: str | None) -> bool:
+    return not ACCESS_CODE or (code or "") == ACCESS_CODE
+
+
+@app.get("/api/config")
+def config():
+    return {"access_code_required": bool(ACCESS_CODE)}
+
+
 @app.get("/api/followups")
-def followups():
+def followups(x_access_code: str = Header(default="")):
     """Next 5 open follow-ups, shown on screen when the page opens (sync: runs in a worker thread)."""
+    if not _code_ok(x_access_code):
+        raise HTTPException(401, "Access code required")
     return list_upcoming_followups(5)
 
 
@@ -132,6 +149,9 @@ def rates_update(table_id: str, body: RateUpdate, x_admin_token: str = Header(de
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     await ws.accept()
+    if not _code_ok(ws.query_params.get("code")):
+        await ws.close(code=4401, reason="access code required")  # the page asks for the code again
+        return
     user_id = f"rm-{uuid.uuid4().hex[:8]}"
     session = await runner.session_service.create_session(app_name=APP_NAME, user_id=user_id)
     queue = LiveRequestQueue()

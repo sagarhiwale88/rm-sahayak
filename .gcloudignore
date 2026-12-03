@@ -1,0 +1,19 @@
+# Upload only what the container needs (see Dockerfile)
+.git
+.gitignore
+.venv/
+**/__pycache__/
+**/*.pyc
+backend/.env
+backend/data/
+docs/
+etl/
+knowledge_base/bob/saved_html/
+knowledge_base/bob/pages/
+knowledge_base/bob/rag_files/
+knowledge_base/bob/chunks.jsonl
+knowledge_base/bob/sources.csv
+Startup.txt
+*.docx
+*.pptx
+~$*
