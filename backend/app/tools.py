@@ -25,6 +25,10 @@ CORPUS = os.environ.get("RAG_CORPUS_NAME", "")
 
 _platform.init(project=PROJECT, location=RAG_LOCATION, api_transport="rest")
 
+_RATE_QUESTION = re.compile(
+    r"rate|interest|roi|%|percent|charge|fee|penal|byaj|fd|rd|deposit|emi|slab|spread|rllr|mclr|repo",
+    re.I)
+
 _TYPE_BONUS = {"official_rate_card": 0.0, "product_page": 0.008, "faq": 0.012}
 
 
@@ -83,7 +87,7 @@ def search_bob_products(query: str) -> dict:
     resp = _retry(lambda: rag.retrieval_query(
         text=query,
         rag_resources=[rag.RagResource(rag_corpus=CORPUS)],
-        rag_retrieval_config=rag.RagRetrievalConfig(top_k=6),
+        rag_retrieval_config=rag.RagRetrievalConfig(top_k=20),
     ))
     scored = []
     for c in resp.contexts.contexts:
@@ -94,7 +98,14 @@ def search_bob_products(query: str) -> dict:
         if "Rates as sentences" in it["text"]:
             bonus -= 0.004  # row-by-row rate sentences answer rate questions directly
         scored.append((float(getattr(c, "score", 0) or 0) + bonus, it))
-    results = [it for _, it in sorted(scored, key=lambda x: x[0])][:4]
+    ranked = sorted(scored, key=lambda x: x[0])
+    results = [it for _, it in ranked][:4]
+    if ranked and _RATE_QUESTION.search(query):
+        # With 600+ pages, product pages often outrank the official rate card on rate/fee questions,
+        # and they can show older figures. Put the best 2 close-scoring rate-card passages first.
+        top = ranked[0][0]
+        cards = [it for sc, it in ranked if it["doc_type"] == "official_rate_card" and sc <= top + 0.05][:2]
+        results = cards + [it for _, it in ranked if it not in cards][:4 - len(cards)]
     return {
         "query": query,
         "results": results,
@@ -127,3 +138,18 @@ def calculate_emi(principal_rupees: float, annual_rate_percent: float, tenure_mo
         "total_interest": round(total - p),
         "total_payment": round(total),
     }
+
+
+def end_session(reason: str = "") -> dict:
+    """End the voice session when the RM clearly says goodbye or asks to end the session, e.g.
+    "that's all", "bye", "thank you, end session", "bas, session band karo", "chalo, bye".
+    Do NOT call it for a plain "stop" / "ruko" / "wait" while you are speaking: that only interrupts.
+
+    Args:
+        reason: Optional short note, e.g. "RM said bye".
+
+    Returns:
+        {"status": "ending"}. Then say one very short goodbye in the RM's language; the app turns the
+        microphone off when you finish speaking.
+    """
+    return {"status": "ending", "reason": reason}

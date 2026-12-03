@@ -7,7 +7,15 @@
   const textForm = $("textForm"), textInput = $("textInput");
 
   let ws = null, micCtx = null, micStream = null, playerCtx = null, player = null;
-  let live = false, retries = 0;
+  let live = false, retries = 0, agentPlaying = false;
+  // Voice "bye": the agent calls end_session, says goodbye, and we stop once that audio has played.
+  const endAfterReply = { requested: false, turnDone: false, timer: null };
+  function finishVoiceEnd() {
+    if (!endAfterReply.requested) return;
+    clearTimeout(endAfterReply.timer);
+    Object.assign(endAfterReply, { requested: false, turnDone: false, timer: null });
+    setTimeout(() => { if (live) stop("Session ended by voice. Tap to start again."); }, 400);
+  }
   const bubbles = { user: null, agent: null };
 
   // ---------- latency: end of the RM's speech -> first audio of the reply ----------
@@ -235,7 +243,11 @@
     await playerCtx.audioWorklet.addModule("/static/pcm-player.js");
     player = new AudioWorkletNode(playerCtx, "pcm-player", { outputChannelCount: [2] });
     player.connect(playerCtx.destination);
-    player.port.onmessage = (e) => micBtn.classList.toggle("speaking", !!e.data);
+    player.port.onmessage = (e) => {
+      agentPlaying = !!e.data;
+      micBtn.classList.toggle("speaking", agentPlaying);
+      if (!agentPlaying && endAfterReply.turnDone) finishVoiceEnd();
+    };
 
     micStream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -288,10 +300,17 @@
           player?.port.postMessage("clear"); bubbles.agent = null;
           lat.lastAgentAudioAt = 0; lat.waiting = true; // time the reply to the interruption
         }
-        else if (m.type === "turn_complete") { bubbles.agent = null; bubbles.user = null; }
+        else if (m.type === "turn_complete") {
+          bubbles.agent = null; bubbles.user = null;
+          if (endAfterReply.requested) { endAfterReply.turnDone = true; if (!agentPlaying) finishVoiceEnd(); }
+        }
         else if (m.type === "tool_call") {
           const a = m.args || {};
           toolStarted[m.name] = { at: performance.now(), line: null };
+          if (m.name === "end_session") {
+            endAfterReply.requested = true;
+            endAfterReply.timer = setTimeout(finishVoiceEnd, 12000); // safety net if no goodbye arrives
+          }
           toolStarted[m.name].line = addLine("tool", m.name === "search_bob_products" ? `Searching BoB pages: “${a.query || ""}”`
             : m.name === "calculate_emi" ? "Calculating EMI…"
             : m.name === "compare_with_competitors" ? `Comparing “${a.competitor_product || a.product || ""}” with ${a.banks || "SBI, HDFC, ICICI, Axis, PNB"} (live web)…`
@@ -299,6 +318,7 @@
             : m.name === "create_lead" ? `Preparing lead for ${a.client_name || "client"}…`
             : m.name === "confirm_lead" ? "Saving lead…"
             : m.name === "list_upcoming_followups" ? "Checking follow-ups…"
+            : m.name === "end_session" ? "Ending session…"
             : `Running ${m.name}…`);
         } else if (m.type === "tool_result") {
           const t = toolStarted[m.name];

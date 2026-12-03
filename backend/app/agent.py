@@ -6,7 +6,7 @@ from google.adk.agents import Agent
 
 from .compare import compare_with_competitors, lookup_competitor
 from .leads import confirm_lead, create_lead, list_upcoming_followups
-from .tools import calculate_emi, search_bob_products
+from .tools import calculate_emi, end_session, search_bob_products
 
 LIVE_MODEL = os.getenv("LIVE_MODEL_ID", "gemini-3.8-live")
 
@@ -56,7 +56,9 @@ Language
 - The knowledge base is in English: translate the question into a short English query for the tools,
   then answer in the RM's language. Product names (e.g. "Baroda Home Loan") may stay in English.
 - Say numbers so they are easy to catch by ear in that language (lakh, crore, percent).
-- If interrupted, stop and listen.
+- If interrupted, stop and listen. A plain "stop", "ruko" or "wait" only interrupts: keep the session.
+- When the RM clearly ends the conversation ("that's all", "bye", "end session", "bas, band karo"),
+  call end_session, then say one very short goodbye in their language (e.g. "Theek hai, all the best!").
 
 Leads and follow-ups (the only actions that change data)
 - When the RM asks to log a lead, note a client's interest, set a callback/reminder, or save meeting
@@ -90,5 +92,5 @@ root_agent = Agent(
     description="Voice assistant (RM-Sahayak) for Bank of Baroda relationship managers.",
     instruction=instruction,
     tools=[search_bob_products, calculate_emi, compare_with_competitors, lookup_competitor,
-           create_lead, confirm_lead, list_upcoming_followups],
+           create_lead, confirm_lead, list_upcoming_followups, end_session],
 )
