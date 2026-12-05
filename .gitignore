@@ -35,3 +35,4 @@ knowledge_base/bob/saved_html/
 # - team submission documents
 docs/*.docx
 docs/*.pptx
+docs/*.pdf
