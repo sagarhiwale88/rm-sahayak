@@ -21,30 +21,50 @@
   // ---------- latency: end of the RM's speech -> first audio of the reply ----------
   // End of speech is found on the mic stream with a simple energy detector whose threshold adapts to
   // background noise. The figure includes Gemini's own end-of-turn wait, i.e. what the RM actually feels.
+  // Guards against false readings: mic sound while the agent is playing (its own voice leaking back, or
+  // a "hmm") is ignored, and a sample only counts once Gemini confirms the RM really spoke (a transcript
+  // of the RM's speech arrives); noise during a lookup pause is never timed as a question.
   const latencyEl = $("latency");
-  const lat = { floor: 200, lastVoiceAt: 0, lastAgentAudioAt: 0, waiting: false, pending: null, samples: [] };
+  const lat = { floor: 200, lastVoiceAt: 0, lastPlayAt: 0, waiting: false, heard: false, candidate: null,
+                pending: null, samples: [] };
   const toolStarted = {};
+
+  function newTurn(heard) {
+    lat.waiting = true; lat.heard = heard; lat.candidate = null;
+    lat.lookupMs = 0; lat.turnBubble = null; lat.firstText = "";
+  }
 
   function onMicFrame(buf) {
     const pcm = new Int16Array(buf);
     let sum = 0;
     for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
     const rms = Math.sqrt(sum / pcm.length), now = performance.now();
+    const echoWindow = agentPlaying || now - lat.lastPlayAt < 300; // agent audible: mic may hear it
     if (rms > Math.max(lat.floor * 3, 400)) {
+      if (echoWindow) return;
       lat.lastVoiceAt = now;
-      // Count it as a new question only if the agent is not mid-reply (echo/noise while it talks).
-      if (now - lat.lastAgentAudioAt > 600) { lat.waiting = true; lat.lookupMs = 0; lat.turnBubble = null; lat.firstText = ""; }
-    } else {
+      if (!lat.waiting) newTurn(false);
+    } else if (!echoWindow) {
       lat.floor += (rms - lat.floor) * (rms < lat.floor ? 0.05 : 0.002); // follow the noise floor
     }
   }
 
+  function onUserHeard() { // Gemini transcribed the RM's speech: the turn being timed is real
+    lat.heard = true;
+    if (lat.candidate && performance.now() - lat.candidate.at < 4000) showLatency(lat.candidate.ms);
+    lat.candidate = null;
+  }
+
   function onAgentAudio() {
     const now = performance.now();
-    lat.lastAgentAudioAt = now;
     if (!lat.waiting || !lat.lastVoiceAt) return;
     lat.waiting = false;
     const ms = Math.round(now - lat.lastVoiceAt);
+    if (lat.heard) showLatency(ms);
+    else lat.candidate = { ms, at: now }; // wait for the transcript before trusting it
+  }
+
+  function showLatency(ms) {
     lat.samples.push(ms);
     const sorted = [...lat.samples].sort((a, b) => a - b);
     const median = sorted[Math.floor(sorted.length / 2)];
@@ -53,7 +73,8 @@
     latencyEl.className = "latency " + (ms < 1000 ? "good" : ms < 2000 ? "ok" : "slow");
     lat.firstText = `${fmtMs(ms)} to first audio`;
     lat.pending = lat.firstText + (lat.lookupMs ? ` · lookup ${fmtMs(lat.lookupMs)}` : "");
-    if (bubbles.agent) { bubbles.agent.dataset.latency = lat.pending; lat.turnBubble = bubbles.agent; lat.pending = null; }
+    const b = lat.turnBubble || bubbles.agent;
+    if (b) { b.dataset.latency = lat.pending; lat.turnBubble = b; lat.pending = null; }
   }
 
   const fmtMs = (ms) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
@@ -332,6 +353,7 @@
     player.connect(playerCtx.destination);
     player.port.onmessage = (e) => {
       agentPlaying = !!e.data;
+      lat.lastPlayAt = performance.now();
       micBtn.classList.toggle("speaking", agentPlaying);
       if (!agentPlaying && endAfterReply.turnDone) finishVoiceEnd();
     };
@@ -387,10 +409,10 @@
         const m = JSON.parse(e.data);
         if (m.type !== "reconnecting" && statusEl.textContent === "Reconnecting…") setStatus("Live", "live");
         if (m.type === "reconnecting") setStatus("Reconnecting…", "idle");
-        else if (m.type === "transcript") onTranscript(m.role, m.text, m.final);
+        else if (m.type === "transcript") { if (m.role === "user") onUserHeard(); onTranscript(m.role, m.text, m.final); }
         else if (m.type === "interrupted") {
           player?.port.postMessage("clear"); bubbles.agent = null;
-          lat.lastAgentAudioAt = 0; lat.waiting = true; lat.lookupMs = 0; lat.turnBubble = null; lat.firstText = ""; // time the reply to the interruption
+          newTurn(false); // time the reply to the interruption (counts once the RM's words are transcribed)
         }
         else if (m.type === "turn_complete") {
           bubbles.agent = null; bubbles.user = null;
@@ -477,7 +499,7 @@
     if (!live) await start();
     if (ws && ws.readyState === 1) {
       ws.send(JSON.stringify({ type: "text", text }));
-      lat.lastVoiceAt = performance.now(); lat.waiting = true; lat.lookupMs = 0; lat.turnBubble = null; lat.firstText = ""; // typed question: time from send
+      lat.lastVoiceAt = performance.now(); newTurn(true); // typed question: time from send
       addLine("user", text);
       textInput.value = "";
     }
