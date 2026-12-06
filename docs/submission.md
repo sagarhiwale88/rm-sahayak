@@ -3,7 +3,7 @@
 ## Links
 - Working prototype: https://rm-sahayak-559119174925.us-central1.run.app (Chrome, tap the mic, earphones; rate admin at `/admin`)
 - GitHub: https://github.com/sagarhiwale88/rm-sahayak (public)
-- Demo video: _add the YouTube (unlisted) or Drive link after recording_
+- Demo video: https://youtu.be/c4fU9t5v7sE
 - Deck PDF: `docs/RM-Sahayak_Prototype_Deck.pdf`
 
 ---

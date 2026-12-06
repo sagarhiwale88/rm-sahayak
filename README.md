@@ -9,6 +9,8 @@ a second, grounded in the bank's **internal rate cards** and **product knowledge
 benchmarks** from Google Search, and then **acts**: it logs the lead and follow-up in the CRM after a spoken read-back.
 
 > **Live demo:** https://rm-sahayak-559119174925.us-central1.run.app (open access during judging; use earphones) · Rate Card admin: `/admin`
+>
+> **Demo video (2 min):** https://youtu.be/c4fU9t5v7sE
 
 ---
 
