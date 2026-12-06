@@ -14,7 +14,9 @@ import datetime as dt
 import json
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from urllib.parse import urlparse
 
 from google import genai
@@ -130,15 +132,44 @@ def _extract_json(text: str) -> dict:
         return {}
 
 
+CACHE_TTL_S = int(os.getenv("COMPETITOR_CACHE_S", str(12 * 3600)))  # competitor rates change rarely
+HEDGE_AFTER_S = float(os.getenv("SEARCH_HEDGE_S", "3"))
+_cache: dict[str, tuple[float, dict]] = {}
+_cache_lock = threading.Lock()
+_pool = ThreadPoolExecutor(max_workers=16)
+
+
 def _search_bank(bank: str, product: str, profile: str, prompt: str = "") -> dict:
-    """One grounded web search for one bank. All sources returned belong to this bank's answer."""
+    """Cached, hedged web search for one bank. A repeat question within CACHE_TTL_S answers instantly.
+    Web search time varies a lot (2 s one call, 7 s the next), so if the first call has not returned
+    after HEDGE_AFTER_S a second identical call starts and whichever finishes first is used."""
     prompt = prompt or BANK_PROMPT.format(
         today=dt.date.today().isoformat(), product=product, bank=bank, profile=profile or "general",
         domains=", ".join(OFFICIAL_DOMAINS.get(bank, [f"{bank}'s official .bank.in site"])))
+    key = re.sub(r"\s+", " ", prompt.lower())
+    with _cache_lock:
+        hit = _cache.get(key)
+    if hit and time.time() - hit[0] < CACHE_TTL_S:
+        return {**hit[1], "cached": True}
+    futures = [_pool.submit(_search_bank_once, bank, prompt)]
+    done, _ = wait(futures, timeout=HEDGE_AFTER_S)
+    if not done:
+        futures.append(_pool.submit(_search_bank_once, bank, prompt))
+        done, _ = wait(futures, return_when=FIRST_COMPLETED)
+    result = next(iter(done)).result()
+    if result["verification"] != "not_found":  # never cache failures
+        with _cache_lock:
+            _cache[key] = (time.time(), result)
+    return result
+
+
+def _search_bank_once(bank: str, prompt: str) -> dict:
+    """One grounded web search for one bank. All sources returned belong to this bank's answer."""
     try:
         resp = _retry(lambda: _client.models.generate_content(
             model=COMPARE_MODEL, contents=prompt,
-            config=types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())], temperature=0)))
+            config=types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())], temperature=0,
+                                               max_output_tokens=400)))
     except Exception as e:  # one bank failing must not break the whole comparison
         return {"bank": bank, "text": f"not found (search error: {type(e).__name__})",
                 "verification": "not_found", "source": "", "source_url": "", "sources": []}
@@ -179,21 +210,28 @@ def compare_with_competitors(product: str, customer_profile: str = "", banks: st
         "pitch_points" and "summary". verification is "official", "third_party" or "not_found".
     """
     bank_list = _normalise_banks(banks)
+    try:  # the rate card is an in-memory lookup (ms); its versions are part of the cache key
+        card = rates.get_rate_card(product, customer_profile).get("tables", [])[:2]
+    except Exception:
+        card = []
+    key = "|".join([product.lower().strip(), customer_profile.lower().strip(), ",".join(bank_list),
+                    competitor_product.lower().strip(), dt.date.today().isoformat()]
+                   + [f"{t['id']}:v{t['version']}" for t in card])
+    with _cache_lock:
+        hit = _cache.get("compare|" + key)
+    if hit and time.time() - hit[0] < CACHE_TTL_S:
+        return {**hit[1], "cached": True}
     with ThreadPoolExecutor(max_workers=len(bank_list) + 1) as ex:  # BoB lookup + every bank in parallel
-        bob_f = ex.submit(search_bob_products, f"{product} {customer_profile}".strip())
-        card_f = ex.submit(rates.get_rate_card, product, customer_profile)
+        # The rate card already has BoB's numbers; the slower knowledge-base search is only a fallback.
+        bob_f = None if card else ex.submit(search_bob_products, f"{product} {customer_profile}".strip())
         bank_fs = [ex.submit(_search_bank, b, competitor_product or product, customer_profile) for b in bank_list]
-        bob = bob_f.result()
-        try:
-            card = card_f.result().get("tables", [])[:2]
-        except Exception:
-            card = []
+        bob = bob_f.result() if bob_f else {"results": []}
         found = [f.result() for f in bank_fs]
 
     bob_results = bob.get("results", [])[:4]
     bob_context = "\n\n".join(
         f"[{r['doc_type']}, effective {r['effective_date'] or 'n/a'}] {r['text'][:1500]}" for r in bob_results
-    ) or "No BoB passages found."
+    ) or ("" if card else "No BoB passages found.")
     if card:  # official internal rate card first: it overrides website passages for numbers
         card_text = "\n\n".join(
             f"[Internal Rate Card API: {t['title']}, effective {t['effective_date'] or 'n/a'}, version {t['version']}] "
@@ -241,7 +279,7 @@ def compare_with_competitors(product: str, customer_profile: str = "", banks: st
             row.update(rate="not found", fees="not found")
         rows.append(row)
 
-    return {
+    result = {
         "product": product,
         "customer_profile": customer_profile,
         "rows": rows,
@@ -251,6 +289,10 @@ def compare_with_competitors(product: str, customer_profile: str = "", banks: st
         "note": "Competitor figures come from live public web search and may be outdated. 'third_party' means "
                 "the bank's own website was not among the sources. Verify before quoting to a customer.",
     }
+    if any(r.get("verification") != "not_found" for r in rows[1:]) and data.get("summary") and             "unavailable" not in data["summary"].lower():  # cache only good comparisons
+        with _cache_lock:
+            _cache["compare|" + key] = (time.time(), result)
+    return result
 
 
 LOOKUP_PROMPT = """Today is {today}. Answer this question about {bank} (India) using its CURRENT information: "{question}".

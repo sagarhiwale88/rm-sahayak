@@ -40,14 +40,23 @@
     for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
     const rms = Math.sqrt(sum / pcm.length), now = performance.now();
     const echoWindow = agentPlaying || now - lat.lastPlayAt < 300; // agent audible: mic may hear it
-    if (rms > Math.max(lat.floor * 3, 400)) {
-      if (echoWindow) return;
+    gate.peak = Math.max(rms, gate.peak * 0.9985); // the RM's own voice level (close to the mic); halves in ~18 s
+    const loud = rms > Math.max(lat.floor * 3, 400, gate.peak * 0.3);
+    if (loud) gate.openUntil = now + gate.holdMs;
+    if (loud && !echoWindow) {
       lat.lastVoiceAt = now;
       if (!lat.waiting) newTurn(false);
-    } else if (!echoWindow) {
+    } else if (!loud && !echoWindow) {
       lat.floor += (rms - lat.floor) * (rms < lat.floor ? 0.05 : 0.002); // follow the noise floor
     }
+    return now < gate.openUntil;
   }
+
+  // Noise gate: only audio near the RM's own voice level (close to the mic) is sent; quieter sound is
+  // sent as digital silence, so a TV, video or people talking nearby never reach Gemini, and the clean
+  // silence lets Gemini detect the end of the RM's turn quickly instead of waiting for the chatter to
+  // stop. Held open briefly so soft word endings are kept. Disable with ?gate=0.
+  const gate = { on: new URLSearchParams(location.search).get("gate") !== "0", holdMs: 500, openUntil: 0, peak: 0 };
 
   function onUserHeard() { // Gemini transcribed the RM's speech: the turn being timed is real
     lat.heard = true;
@@ -369,8 +378,8 @@
     src.connect(rec); rec.connect(mute); mute.connect(micCtx.destination);
     rec.port.onmessage = (e) => {
       if (!ws || ws.readyState !== 1) return;
-      onMicFrame(e.data);
-      ws.send(e.data);
+      const voiced = onMicFrame(e.data);
+      ws.send(gate.on && !voiced ? new ArrayBuffer(e.data.byteLength) : e.data);
     };
   }
 
