@@ -55,14 +55,6 @@ async def warm_caches():
 runner = InMemoryRunner(app_name=APP_NAME, agent=root_agent)
 
 
-TRANSCRIBE_LANGS = [c for c in os.getenv(
-    "TRANSCRIBE_LANGS", "en-IN,hi-IN,mr-IN,bn-IN,as-IN,ta-IN,te-IN,kn-IN,gu-IN,pa-IN,ml-IN,or-IN").split(",") if c]
-
-
-def _transcription_config() -> types.AudioTranscriptionConfig:
-    return types.AudioTranscriptionConfig(language_codes=TRANSCRIBE_LANGS) if TRANSCRIBE_LANGS         else types.AudioTranscriptionConfig()
-
-
 def run_config() -> RunConfig:
     speech = None
     if VOICE:
@@ -73,10 +65,8 @@ def run_config() -> RunConfig:
         streaming_mode=StreamingMode.BIDI,
         response_modalities=["AUDIO"],
         speech_config=speech,
-        # On-screen transcripts: hint the supported Indian languages so speech-to-text writes Hindi,
-        # Marathi etc. in their own script instead of guessing English.
-        input_audio_transcription=_transcription_config(),
-        output_audio_transcription=_transcription_config(),
+        input_audio_transcription=types.AudioTranscriptionConfig(),
+        output_audio_transcription=types.AudioTranscriptionConfig(),
         # Long meetings: let the model trim old context instead of hitting the limit.
         context_window_compression=types.ContextWindowCompressionConfig(
             trigger_tokens=100_000, sliding_window=types.SlidingWindow(target_tokens=80_000)

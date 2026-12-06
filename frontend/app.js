@@ -95,17 +95,6 @@
   }
 
   function onTranscript(role, text, final) {
-    // The RM's speech transcript can arrive late, after the agent has started replying. Without a
-    // barge-in ("interrupted" clears bubbles.agent) that text belongs to the turn the agent is
-    // answering, so keep it above the reply instead of letting the two bubbles swap places.
-    if (role === "user" && bubbles.agent && !bubbles.user) {
-      const prev = bubbles.agent.previousElementSibling;
-      const b = prev && prev.classList.contains("msg") && prev.classList.contains("user") && prev.dataset.late !== "done"
-        ? prev : transcript.insertBefore(Object.assign(document.createElement("p"), { className: "msg user" }), bubbles.agent);
-      if (final) { if (text.length >= b.textContent.length * 0.6) b.textContent = text.trim(); b.dataset.late = "done"; }
-      else b.textContent += text;
-      return;
-    }
     const other = role === "user" ? "agent" : "user";
     bubbles[other] = null; // the other side's turn has ended
     if (!bubbles[role]) {
