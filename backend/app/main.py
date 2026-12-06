@@ -40,6 +40,18 @@ FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 VOICE = os.getenv("LIVE_VOICE", "")
 
 app = FastAPI(title="RM-Sahayak")
+
+
+@app.on_event("startup")
+async def warm_caches():
+    """Load the rate tables before the first question, so no RM waits for the Firestore read."""
+    async def load():
+        try:
+            await asyncio.to_thread(rates.tables, True)
+            log.info("rate card cache warmed (%d tables)", len(rates.tables()))
+        except Exception as e:  # the first question will retry
+            log.warning("rate card warm-up failed: %s", e)
+    asyncio.create_task(load())
 runner = InMemoryRunner(app_name=APP_NAME, agent=root_agent)
 
 
@@ -60,6 +72,17 @@ def run_config() -> RunConfig:
             trigger_tokens=100_000, sliding_window=types.SlidingWindow(target_tokens=80_000)
         ),
         tool_thread_pool_config=ToolThreadPoolConfig(max_workers=4),
+        # Speech detection tuned for RMs in noisy places: end the turn soon after the RM stops talking
+        # (faster replies), but need clearer speech to START a turn, so background chatter, traffic or a
+        # TV does not barge in. VAD_SILENCE_MS can be raised if RMs get cut off during natural pauses.
+        realtime_input_config=types.RealtimeInputConfig(
+            automatic_activity_detection=types.AutomaticActivityDetection(
+                start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
+                end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH,
+                prefix_padding_ms=200,
+                silence_duration_ms=int(os.getenv("VAD_SILENCE_MS", "600")),
+            )
+        ),
     )
 
 

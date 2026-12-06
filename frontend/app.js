@@ -33,7 +33,7 @@
     if (rms > Math.max(lat.floor * 3, 400)) {
       lat.lastVoiceAt = now;
       // Count it as a new question only if the agent is not mid-reply (echo/noise while it talks).
-      if (now - lat.lastAgentAudioAt > 600) lat.waiting = true;
+      if (now - lat.lastAgentAudioAt > 600) { lat.waiting = true; lat.lookupMs = 0; lat.turnBubble = null; lat.firstText = ""; }
     } else {
       lat.floor += (rms - lat.floor) * (rms < lat.floor ? 0.05 : 0.002); // follow the noise floor
     }
@@ -49,10 +49,11 @@
     const sorted = [...lat.samples].sort((a, b) => a - b);
     const median = sorted[Math.floor(sorted.length / 2)];
     latencyEl.hidden = false;
-    latencyEl.textContent = `⚡ ${fmtMs(ms)} · median ${fmtMs(median)} (${sorted.length})`;
+    latencyEl.textContent = `⚡ first audio ${fmtMs(ms)} · median ${fmtMs(median)} (${sorted.length})`;
     latencyEl.className = "latency " + (ms < 1000 ? "good" : ms < 2000 ? "ok" : "slow");
-    lat.pending = fmtMs(ms);
-    if (bubbles.agent) { bubbles.agent.dataset.latency = lat.pending; lat.pending = null; }
+    lat.firstText = `${fmtMs(ms)} to first audio`;
+    lat.pending = lat.firstText + (lat.lookupMs ? ` · lookup ${fmtMs(lat.lookupMs)}` : "");
+    if (bubbles.agent) { bubbles.agent.dataset.latency = lat.pending; lat.turnBubble = bubbles.agent; lat.pending = null; }
   }
 
   const fmtMs = (ms) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
@@ -73,11 +74,22 @@
   }
 
   function onTranscript(role, text, final) {
+    // The RM's speech transcript can arrive late, after the agent has started replying. Without a
+    // barge-in ("interrupted" clears bubbles.agent) that text belongs to the turn the agent is
+    // answering, so keep it above the reply instead of letting the two bubbles swap places.
+    if (role === "user" && bubbles.agent && !bubbles.user) {
+      const prev = bubbles.agent.previousElementSibling;
+      const b = prev && prev.classList.contains("msg") && prev.classList.contains("user") && prev.dataset.late !== "done"
+        ? prev : transcript.insertBefore(Object.assign(document.createElement("p"), { className: "msg user" }), bubbles.agent);
+      if (final) { if (text.length >= b.textContent.length * 0.6) b.textContent = text.trim(); b.dataset.late = "done"; }
+      else b.textContent += text;
+      return;
+    }
     const other = role === "user" ? "agent" : "user";
     bubbles[other] = null; // the other side's turn has ended
     if (!bubbles[role]) {
       bubbles[role] = addLine(role, "");
-      if (role === "agent" && lat.pending) { bubbles.agent.dataset.latency = lat.pending; lat.pending = null; }
+      if (role === "agent" && lat.pending) { bubbles.agent.dataset.latency = lat.pending; lat.turnBubble = bubbles.agent; lat.pending = null; }
     }
     const b = bubbles[role];
     if (final) {
@@ -378,7 +390,7 @@
         else if (m.type === "transcript") onTranscript(m.role, m.text, m.final);
         else if (m.type === "interrupted") {
           player?.port.postMessage("clear"); bubbles.agent = null;
-          lat.lastAgentAudioAt = 0; lat.waiting = true; // time the reply to the interruption
+          lat.lastAgentAudioAt = 0; lat.waiting = true; lat.lookupMs = 0; lat.turnBubble = null; lat.firstText = ""; // time the reply to the interruption
         }
         else if (m.type === "turn_complete") {
           bubbles.agent = null; bubbles.user = null;
@@ -405,7 +417,14 @@
             : `Running ${m.name}…`);
         } else if (m.type === "tool_result") {
           const t = toolStarted[m.name];
-          if (t) { t.line.textContent += ` (${fmtMs(Math.round(performance.now() - t.at))})`; delete toolStarted[m.name]; }
+          if (t) {
+            const took = Math.round(performance.now() - t.at);
+            t.line.textContent += ` (${fmtMs(took)})`; delete toolStarted[m.name];
+            // bank-system time for this turn, shown next to the voice latency
+            lat.lookupMs = (lat.lookupMs || 0) + took;
+            const tag = (lat.firstText || "") + ` · lookup ${fmtMs(lat.lookupMs)}`;
+            if (lat.turnBubble) lat.turnBubble.dataset.latency = tag.replace(/^ · /, ""); else if (lat.pending) lat.pending = tag.replace(/^ · /, "");
+          }
           if (m.name === "get_rate_card") rateCard(m.result || {});
           else if (m.name === "search_bob_products") searchCard(m.result || {});
           else if (m.name === "calculate_emi") emiCard(m.result || {});
@@ -458,7 +477,7 @@
     if (!live) await start();
     if (ws && ws.readyState === 1) {
       ws.send(JSON.stringify({ type: "text", text }));
-      lat.lastVoiceAt = performance.now(); lat.waiting = true; // typed question: time from send
+      lat.lastVoiceAt = performance.now(); lat.waiting = true; lat.lookupMs = 0; lat.turnBubble = null; lat.firstText = ""; // typed question: time from send
       addLine("user", text);
       textInput.value = "";
     }

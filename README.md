@@ -8,7 +8,7 @@ An RM in a client meeting, at a branch counter or in a car asks a question out l
 a second, grounded in the bank's **internal rate cards** and **product knowledge base**, with **live competitor
 benchmarks** from Google Search, and then **acts**: it logs the lead and follow-up in the CRM after a spoken read-back.
 
-> **Live demo:** https://rm-sahayak-559119174925.us-central1.run.app (access code required; use earphones) · Rate Card admin: `/admin`
+> **Live demo:** https://rm-sahayak-559119174925.us-central1.run.app (open access during judging; use earphones) · Rate Card admin: `/admin`
 
 ---
 

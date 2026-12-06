@@ -25,7 +25,8 @@ log = logging.getLogger("rm-sahayak.rates")
 
 COLLECTION, CHANGES = "rate_cards", "rate_card_changes"
 LOCAL_JSON = Path(__file__).resolve().parents[2] / "knowledge_base" / "bob" / "rate_cards.json"
-CACHE_TTL_S = 30  # other instances pick up changes within this; this instance sees its own edits at once
+CACHE_TTL_S = 600  # Firestore is in Mumbai, the app in the US: re-reading 106 tables costs 1-2 s, so cache.
+#                    An admin edit refreshes this instance at once; other instances within 10 minutes.
 
 _lock = threading.Lock()
 _cache: dict = {"at": 0.0, "tables": [], "store": ""}
