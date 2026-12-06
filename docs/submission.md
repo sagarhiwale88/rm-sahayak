@@ -38,25 +38,3 @@ changes the agent's next answer. Live testing taught us the rest: an RM's "haan"
 (we once lost a lead between read-back and confirmation), updates must add to one lead's history instead of creating
 duplicates, and a plain "stop" must interrupt while "bye" ends the session. The biggest learning: trust comes from
 showing the source, the effective date and asking before acting, not just from a fast answer.
-
----
-
-## 3. Demo video script (1:45–2:00)
-
-Record on a phone or laptop with earphones and screen capture (Windows: Win+Alt+R with Xbox Game Bar, or OBS). Play
-light background noise (traffic or a busy-branch clip) from a second device for scenes 2–4: the problem statement asks
-for realistic noise. Keep the latency chip (top right) visible.
-
-| Time | On screen | Say / do |
-|---|---|---|
-| 0:00–0:12 | Title card or you at a desk | "RMs answer rate questions in client meetings without a laptop. RM-Sahayak is a voice agent on Gemini Live that answers in their language and then acts." |
-| 0:12–0:35 | Live app, tap mic (noise on) | Hinglish: **"Senior citizen FD ka rate kya hai ek saal ke liye?"** Agent answers 6.75% with effective date; point at the Rate Card API card and the ⚡ latency |
-| 0:35–0:50 | Same | Ask in Marathi, Bengali or Assamese, e.g. **"Home loan cha vyaj dar kiti aahe?"** (Marathi). While it answers, **interrupt**: "Ruko, car loan ka batao." It stops and answers the new question |
-| 0:50–1:10 | Same | **"SBI ka car loan rate kya hai?"** → short live answer with badge; then **"Haan, compare karo"** → comparison table for 5 banks |
-| 1:10–1:35 | Same | **"Mrs. Rao ke liye lead daalo, FD 10 lakh, Monday call back."** Agent reads it back; say **"Haan"** → card turns "Saved · L-xxxx", follow-ups panel updates. Then **"Mrs. Rao ne 15 lakh bola, Wednesday ko call karna"** → update read-back → "Haan" → follow-up log |
-| 1:35–1:50 | `/admin` tab, then app | Change the 1-year senior rate to 7.00, ask again → agent says 7.00% ("live internal API, not scraped pages"). Change it back afterwards |
-| 1:50–2:00 | Architecture slide or README diagram | "Gemini Live, ADK, Rate Card API and CRM on Firestore, RAG Engine, Google Search grounding, all on Cloud Run. Thank you." Say "bye" to the app to end hands-free |
-
-Before recording: delete test leads you don't want on screen, do one full rehearsal (the first Cloud Run request after
-idle takes a few extra seconds), and upload as YouTube **Unlisted** (or Drive with "Anyone with the link"). Check the
-link in a private window.
