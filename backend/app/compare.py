@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 from google import genai
 from google.genai import types
 
+from . import rates
 from .tools import _retry, search_bob_products
 
 COMPARE_MODEL = os.getenv("COMPARE_MODEL", "gemini-3.5-flash-lite")
@@ -55,8 +56,8 @@ date stated on the page (if any), and the website you used. If you cannot find i
 TABLE_PROMPT = """You build a comparison table for a Bank of Baroda relationship manager. Today is {today}.
 Product: "{product}". Customer profile: "{profile}".
 
-Bank of Baroda facts (ONLY from these passages of BoB's public website; prefer official_rate_card passages
-and the latest effective date):
+Bank of Baroda facts. The "Internal Rate Card API" table, when present, is the bank's official current rate
+card and OVERRIDES every other passage for rates and fees. Other passages (BoB website) are for features:
 ---
 {bob_context}
 ---
@@ -73,6 +74,7 @@ Return ONLY a JSON object:
 Rules:
 - First row is Bank of Baroda, then one row per competitor in the order given. Same unit for every bank.
 - Copy figures exactly from the passages/findings. Never add numbers that are not in them. Use "not found" if missing.
+- Write rate ranges as "X% to Y%" (lowest first), for BoB and competitors alike; never quote only the top of a range.
 - pitch_points: 2-3 short factual reasons to position BoB, using ONLY figures present above. No criticism of other banks.
 - summary: one honest sentence on where BoB stands versus the BEST competitor figure (lowest loan rate /
   highest deposit rate), naming that bank if it beats BoB. If competitor figures are not_found or
@@ -179,14 +181,25 @@ def compare_with_competitors(product: str, customer_profile: str = "", banks: st
     bank_list = _normalise_banks(banks)
     with ThreadPoolExecutor(max_workers=len(bank_list) + 1) as ex:  # BoB lookup + every bank in parallel
         bob_f = ex.submit(search_bob_products, f"{product} {customer_profile}".strip())
+        card_f = ex.submit(rates.get_rate_card, product, customer_profile)
         bank_fs = [ex.submit(_search_bank, b, competitor_product or product, customer_profile) for b in bank_list]
         bob = bob_f.result()
+        try:
+            card = card_f.result().get("tables", [])[:2]
+        except Exception:
+            card = []
         found = [f.result() for f in bank_fs]
 
     bob_results = bob.get("results", [])[:4]
     bob_context = "\n\n".join(
         f"[{r['doc_type']}, effective {r['effective_date'] or 'n/a'}] {r['text'][:1500]}" for r in bob_results
     ) or "No BoB passages found."
+    if card:  # official internal rate card first: it overrides website passages for numbers
+        card_text = "\n\n".join(
+            f"[Internal Rate Card API: {t['title']}, effective {t['effective_date'] or 'n/a'}, version {t['version']}] "
+            f"columns {t['columns']}; rows {json.dumps(t['rows'][:12], ensure_ascii=False)[:2500]}; notes {t['notes'][:300]}"
+            for t in card)
+        bob_context = card_text + "\n\n" + bob_context
     findings = "\n".join(
         f"- {f['bank']} [verification: {f['verification']}; source: {f['source'] or 'none'}]: {f['text']}" for f in found)
     data = {}
@@ -216,8 +229,9 @@ def compare_with_competitors(product: str, customer_profile: str = "", banks: st
     for row in data.get("rows", []):
         name = row.get("bank", "")
         if "baroda" in name.lower():
-            row.update(bank="Bank of Baroda", verification="official", source="bankofbaroda.bank.in (saved pages)",
-                       source_url=bob_results[0]["source_url"] if bob_results else "")
+            row.update(bank="Bank of Baroda", verification="official",
+                       source="Internal Rate Card API" if card else "bankofbaroda.bank.in (saved pages)",
+                       source_url=(card[0]["source_url"] if card else bob_results[0]["source_url"] if bob_results else ""))
             rows.insert(0, row)
             continue
         canonical = next((v for k, v in ALIASES.items() if k in name.lower()), name)
