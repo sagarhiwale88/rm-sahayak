@@ -60,8 +60,7 @@ TRANSCRIBE_LANGS = [c for c in os.getenv(
 
 
 def _transcription_config() -> types.AudioTranscriptionConfig:
-    return types.AudioTranscriptionConfig(language_codes=TRANSCRIBE_LANGS) if TRANSCRIBE_LANGS \
-        else types.AudioTranscriptionConfig()
+    return types.AudioTranscriptionConfig(language_codes=TRANSCRIBE_LANGS) if TRANSCRIBE_LANGS         else types.AudioTranscriptionConfig()
 
 
 def run_config() -> RunConfig:
@@ -74,15 +73,13 @@ def run_config() -> RunConfig:
         streaming_mode=StreamingMode.BIDI,
         response_modalities=["AUDIO"],
         speech_config=speech,
-        # On-screen transcripts: hint the supported Indian languages so speech-to-text does not guess
-        # an unrelated language from background audio.
+        # On-screen transcripts: hint the supported Indian languages so speech-to-text writes Hindi,
+        # Marathi etc. in their own script instead of guessing English.
         input_audio_transcription=_transcription_config(),
         output_audio_transcription=_transcription_config(),
-        # Long meetings: every turn's audio and tool results stay in context and slow the first reply,
-        # so trim old turns early (the model keeps recent turns; leads are safe in Firestore).
+        # Long meetings: let the model trim old context instead of hitting the limit.
         context_window_compression=types.ContextWindowCompressionConfig(
-            trigger_tokens=int(os.getenv("CONTEXT_TRIGGER_TOKENS", "32000")),
-            sliding_window=types.SlidingWindow(target_tokens=int(os.getenv("CONTEXT_TARGET_TOKENS", "16000"))),
+            trigger_tokens=100_000, sliding_window=types.SlidingWindow(target_tokens=80_000)
         ),
         tool_thread_pool_config=ToolThreadPoolConfig(max_workers=4),
         # Speech detection tuned for RMs in noisy places: end the turn soon after the RM stops talking
