@@ -20,6 +20,12 @@ acts: it creates or updates the lead and next follow-up in a Firestore CRM, but 
 and hearing the RM say "yes". Latency is shown on screen for every turn. It helps branch, field and phone-banking RMs
 answer clients on the spot instead of "I'll get back to you", and never lose a follow-up.
 
+**Live internal product API (judges' feedback):** every Bank of Baroda rate the agent speaks comes from the internal
+Rate Card API, not from scraped pages. A rate changed through the API is versioned, written to an audit log and quoted
+on the very next question. Verify it read-only: rate search
+https://rm-sahayak-559119174925.us-central1.run.app/internal/rates?q=senior%20citizen%20fd%201%20year and the audit log
+of our live rate-change test https://rm-sahayak-559119174925.us-central1.run.app/internal/rates/term_deposits-01/history
+
 ## 2. Build journey (how it developed / what we learned)
 
 We started with a simple question: can an RM get an exact, sourced rate answer by voice in under a few seconds? Day 1

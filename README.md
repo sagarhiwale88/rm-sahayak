@@ -14,6 +14,34 @@ benchmarks** from Google Search, and then **acts**: it logs the lead and follow-
 
 ---
 
+## Live internal product API, not web scraping
+
+The judges asked us to *"move beyond public web scraping to live internal product APIs"*. Every Bank of Baroda number
+the agent speaks now comes from an **internal Rate Card API**, the same pattern as a bank's core pricing system:
+
+- **106 rate tables** (FD, RD, savings, home/car/personal/education/gold/MSME/agri loans, MCLR/repo/BRLLR, service
+  charges) stored in **Firestore**, each with an **effective date**, a **version number** and a **change log**.
+- The agent calls `get_rate_card` for every rate question; the answer card on screen shows the table, version and
+  effective date. Lookups take about 10 ms (held in memory, refreshed on every change).
+- A rate change made through the API (or the `/admin` page, protected by an admin token in Secret Manager) bumps the
+  version, is written to the audit log, and is quoted by the agent on the next question. No re-scraping, no re-indexing.
+- Competitor comparisons also take Bank of Baroda's side from this API, never from scraped pages.
+
+**Check it yourself (read-only, public during judging):**
+
+| What | Link |
+|---|---|
+| Search the rate card like the agent does | https://rm-sahayak-559119174925.us-central1.run.app/internal/rates?q=senior%20citizen%20fd%201%20year |
+| One table with version and effective date | https://rm-sahayak-559119174925.us-central1.run.app/internal/rates/term_deposits-01 |
+| Audit log of live rate changes | https://rm-sahayak-559119174925.us-central1.run.app/internal/rates/term_deposits-01/history |
+| All 106 tables | https://rm-sahayak-559119174925.us-central1.run.app/internal/rates |
+
+The audit log shows the live test from 6 Dec 2026: senior citizen 1-year FD changed 6.75% → 7.00% → 6.75%, and in a
+new session the agent quoted 7.00% straight after the change. In production, this API is the integration point for the bank's real pricing system:
+the agent and its tools stay the same; only the data source behind `/internal/rates` changes.
+
+---
+
 ## What it does
 
 | Capability | How |
